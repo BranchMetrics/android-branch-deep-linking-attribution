@@ -93,6 +93,31 @@ link domain and key in `L1_PLAY_PACKAGE`, `L1_PLAY_LINK_HOST` and
 `L1_PLAY_BRANCH_KEY`. With more than one device attached, set
 `ANDROID_SERIAL`. The script header lists every input.
 
+## Test results report
+
+`collect_results.py` reads the folder that a local run of the test automation
+leaves behind (the JVM unit tests, both jobs of `sdk-l1-validation.yml`, the
+validator's self-tests and the instrumented suite) and writes `results.json`,
+then a report as HTML and Markdown. The docstring at the top of the script
+lists the files it reads.
+
+```bash
+python3 scripts/collect_results.py path/to/run --validator-dir path/to/tested/tree/scripts
+```
+
+`--validator-dir` names the validator whose contracts the run was checked
+against, so the report states what each scenario asserted. The unit and
+instrumented test counts come from Gradle's JUnit XML, and the report links to
+Gradle's own HTML test reports instead of listing the tests.
+
+`results_report.py` renders one run's `results.json` as HTML and Markdown, and
+`collect_results.py` calls it. The iOS repo keeps an identical copy of it;
+each repo's runs get their own report.
+
+```bash
+python3 scripts/results_report.py path/to/run/results.json --out path/to/report
+```
+
 ## Platform parity
 
 The iOS sibling validator lives in `ios-branch-deep-linking-attribution`
