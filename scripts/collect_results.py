@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Collects one local run of the Android SDK's test automation into a results file and report pages.
+"""Collects one run of the Android SDK's test automation into a results file and report pages.
 
 Reads a run folder, writes <run dir>/results.json in the format results_report.py describes, and
-renders it as <out>.html and <out>.md.
+renders it as <out>.html and <out>.md. Only the suites the folder has outputs for are reported. In a
+GitHub Actions job, the commit, branch, workflow name and run page come from the job's environment.
 
-The run folder holds:
+The run folder holds any of:
   about.txt          "key: value" lines: worktree, head, tree, java, host, started, finished
   STEPS.txt          one line per step: "<name><TAB>rc=<exit code><TAB><seconds>s<TAB><output file>"
   jvm-xml/           the JUnit XML of :Branch-SDK:testDebugUnitTest, and jvm-report/ Gradle's own report
@@ -13,15 +14,12 @@ The run folder holds:
     results.json                each job's emulator, the exit code and time of each line of its emulator
                                 step, and the exit codes of its self-test, validation and summary steps
     <job>/wire-*.txt            the job's captures, with their .run_id and .click_id files
+    <job>/screenshots/<name>.png optional: the emulator's screen at the end of the scenario named <name>
     <job>-line<N>.log           the output of line N of the job's emulator step
     <job>-validator-tests.log   the output of the job's validator self-test step
     <job>-validate.log          the output of the job's validation step, one ::group:: per scenario
-    summary-<job>.md            what the job's own summary step wrote
-  about.json         optional: {"summary", "parts": [{"label", "ref", "state"}], "environment", "notes",
-                     "sources": {"<scenario ID>": "<where its change is>"}, "suite_notes": {"<suite name>": "<note>"}}
 
-Usage: python3 scripts/collect_results.py <run dir> [--about FILE] [--validator-dir DIR] [--rerun DIR] [--out BASE]
-  --about          about.json to use instead of <run dir>/about.json
+Usage: python3 scripts/collect_results.py <run dir> [--validator-dir DIR] [--rerun DIR] [--out BASE]
   --validator-dir  scripts folder of the tested tree, whose validate_l1_logs.py holds the contracts the
                    run was checked against, next to its .github folder (default: this folder)
   --rerun          a gate folder, laid out as gate/ is, from running jobs again on the same build; for each job
@@ -30,8 +28,10 @@ Usage: python3 scripts/collect_results.py <run dir> [--about FILE] [--validator-
   --out            output base path (default: <run dir>/report)
 """
 import argparse
+import contextlib
 import glob
 import importlib.util
+import io
 import json
 import os
 import re
@@ -52,15 +52,6 @@ SCENARIOS = [
     ("H2", ["hot_uriScheme"]), ("N1", ["organic_open"]), ("N2", ["no_stickiness", "no_stickiness_none"]),
     ("N3", ["attribution_none"]), ("N4", ["late_duplicate_intent", "late_duplicate_intent_uri_call"]),
 ]
-NOTES = {
-    "C2": "The server does not resolve the test scheme link, so its /v3/events/open carries no link_data; "
-          "the gate checks what the SDK sends.",
-    "C3": "link_generation is cold_firstInstall's link-making launch, where /v1/url is.",
-    "N2": "no_stickiness_none is the same at attribution level NONE.",
-    "N4": "late_duplicate_intent_uri_call is the same through the URI call.",
-}
-
-
 def read(path):
     """The text of a file, or "" when it cannot be read."""
     try:
@@ -113,16 +104,43 @@ def verdict(lines):
     return "fail", None, failures[:4] or ["validate_l1_logs.py gave no verdict"]
 
 
-def request_counts(validator, path):
-    """Requests per endpoint in a capture, with retries collapsed as the validator collapses them."""
+def parsed(validator, path):
+    """A capture's requests, with retries collapsed as the validator collapses them; None when it is missing."""
     if not os.path.exists(path):
         return None
-    entries = validator.parse_branch_logs(path) or []
+    with contextlib.redirect_stdout(io.StringIO()):
+        entries = validator.parse_branch_logs(path) or []
     collapse = getattr(validator, "collapse_retries", None)
+    return collapse(entries) if collapse else entries
+
+
+def request_counts(validator, path):
+    """Requests per endpoint in a capture, or None when it is missing."""
+    entries = parsed(validator, path)
+    if entries is None:
+        return None
     counts = {}
-    for entry in (collapse(entries) if collapse else entries):
+    for entry in entries:
         counts[entry["uri"]] = counts.get(entry["uri"], 0) + 1
     return counts
+
+
+def marker_rows(validator, name, path, contract, run_id):
+    """The checks of the scenario's link marker that validate_l1_logs.py makes: that the app's resolved link
+    params carry it, and, when the contract wants link_data on an open, that an open's link_data does."""
+    marker = validator.marker_for(name, run_id) if hasattr(validator, "marker_for") else None
+    if not marker:
+        return []
+    expected = ", ".join(f"{key}={value}" for key, value in sorted(marker.items()))
+    with contextlib.redirect_stdout(io.StringIO()):
+        errors = validator.assert_resolved(validator.parse_resolved_params(path), marker)
+    rows = [{"request": "All requests", "check": "The link params the app received", "expected": expected,
+             "actual": "carry it" if not errors else errors[0], "result": "fail" if errors else "pass"}]
+    if getattr(validator, "_requires_open_link", lambda c: False)(contract):
+        errors = validator.assert_open_link(parsed(validator, path) or [], marker)
+        rows.append({"request": "All requests", "check": "link_data of a /v3/events/open", "expected": expected,
+                     "actual": "carries it" if not errors else errors[0], "result": "fail" if errors else "pass"})
+    return rows
 
 
 def line_for(job, name):
@@ -194,9 +212,8 @@ def unittest_suite(run_dir, log):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Collect a local run of the Android SDK's test automation.")
+    parser = argparse.ArgumentParser(description="Collect a run of the Android SDK's test automation.")
     parser.add_argument("run_dir")
-    parser.add_argument("--about")
     parser.add_argument("--validator-dir", default=HERE)
     parser.add_argument("--out")
     parser.add_argument("--rerun", action="append", default=[],
@@ -206,9 +223,6 @@ def main():
     run_dir = os.path.abspath(args.run_dir)
     scripts_dir = os.path.abspath(args.validator_dir)
     validator = load_validator(scripts_dir)
-    about_path = args.about or os.path.join(run_dir, "about.json")
-    about = json.load(open(about_path)) if os.path.exists(about_path) else {}
-    sources = about.get("sources", {})
     info = key_values(read(os.path.join(run_dir, "about.txt")))
     attempts = {}  # job name: [(gate folder, job)], oldest first
     for gate_dir in [os.path.join(run_dir, "gate")] + [os.path.abspath(d) for d in args.rerun]:
@@ -252,7 +266,7 @@ def main():
 
     scenarios = []
     for sid, names in SCENARIOS:
-        results, checks, failures, requests, asserts, evidence = [], [], [], [], [], []
+        results, checks, failures, requests, asserts, evidence, tables, shots = [], [], [], [], [], [], [], []
         for name in names:
             result, name_checks, name_failures, where = judge_name(wire, name, blocks)
             results.append(result)
@@ -263,9 +277,25 @@ def main():
             requests.append({"label": name if len(names) > 1 else "",
                              "counts": request_counts(validator, os.path.join(run_dir, capture))})
             try:
-                asserts += [prefix + a for a in results_report.describe_contract(validator.contract_for(name))]
+                contract = validator.contract_for(name)
             except Exception:  # a scenario with no contract on the tested tree
-                pass
+                contract = None
+            if contract:
+                asserts += [prefix + a for a in results_report.describe_contract(contract)]
+            path = os.path.join(run_dir, capture)
+            entries = parsed(validator, path)
+            if entries is not None:
+                run_id_file = checked.get(name)
+                run_id = read(os.path.join(wire_dir, WIRE_JOB, run_id_file)).strip() if run_id_file else None
+                tables.append({"label": name if len(names) > 1 else "",
+                               "rows": marker_rows(validator, name, path, contract, run_id or None)
+                               + results_report.wire_rows(validator, entries, contract,
+                                                          results_report.deeplink_responses(read(path))),
+                               "logs": results_report.request_logs(read(path), collapse=True)})
+            shot = os.path.join(wire_dir, WIRE_JOB, "screenshots", f"{name}.png")
+            if os.path.exists(shot):
+                shots.append({"label": f"The emulator at the end of {name}" if len(names) > 1 else
+                              "The emulator at the end of the scenario", "href": rel(shot)})
             if checked.get(name):
                 asserts.append(f"{prefix}its links carry this run's l1_run_id")
             if os.path.exists(os.path.join(run_dir, capture)):
@@ -276,9 +306,9 @@ def main():
         if result == "pass" and "not run" in results:
             failures.append("part of the scenario did not run")
             result = "fail"
-        scenarios.append({"id": sid, "names": names, "result": result, "where": "CI gate", "source": sources.get(sid),
+        scenarios.append({"id": sid, "names": names, "result": result,
                           "requests": requests, "asserts": asserts, "checks": checks, "failures": failures,
-                          "note": NOTES.get(sid), "evidence": evidence})
+                          "evidence": evidence, "wire": tables, "screenshots": shots})
 
     def referrer_outcomes(gate_dir):
         """{scenario: (result, failures)} of one attempt of the referrer job."""
@@ -295,13 +325,9 @@ def main():
     referrer_rows, flaky = [], []
     for name, (result, failures) in (referrer_outcomes(referrer_runs[-1][0]) if referrer_runs else {}).items():
         before = [(n, o[name][1]) for n, o in enumerate(earlier, start=1) if o.get(name, ("pass",))[0] == "fail"]
-        note = None
         if before and result == "pass":
             flaky.append(name)
-            note = (f"Flaky: failed on attempt {before[0][0]} of {len(referrer_runs)} "
-                    f"({(before[0][1] or ['no verdict'])[0].replace(f'FAILED: [{name}] ', '')}), "
-                    "then passed on the same build.")
-        referrer_rows.append({"name": name, "result": result, "failures": failures, "note": note,
+        referrer_rows.append({"name": name, "result": result, "failures": failures,
                               "requests": [{"label": "", "counts": request_counts(
                                   validator, os.path.join(referrer_runs[-1][0], REFERRER_JOB, f"wire-{name}.txt"))}]})
 
@@ -311,9 +337,6 @@ def main():
         bad = any(line["exit"] != 0 for line in job.get("lines", [])) or job.get("validate_exit") != 0
         return "fail" if bad or any(i["result"] == "fail" for i in items) else "pass"
 
-    def device(job):
-        d = job.get("device", {})
-        return f" · local {d.get('avd', '?')} emulator; CI uses {d.get('ci', '?')}" if d else ""
 
     rp, rf, _ = results_report.tally(referrer_rows)
     suites = [
@@ -328,11 +351,10 @@ def main():
         dict(gradle_suite(run_dir, "Instrumented tests", "Instrumented tests", "instrumented-xml", "instrumented-report",
                           step_named.get("Instrumented tests"),
                           "unit-and-instrumented-tests-action.yml · API 21 emulator"),
-             gate=False, note="unit-and-instrumented-tests-action.yml runs it on push, not on pull requests"),
+             gate=False),
         unittest_suite(run_dir, rel(os.path.join(wire_dir, f"{WIRE_JOB}-validator-tests.log"))),
     ]
-    for suite in suites:
-        suite["note"] = about.get("suite_notes", {}).get(suite["name"], suite.get("note"))
+    suites = [suite for suite in suites if suite["result"] != "not run"]
     kotlin = step_named.get("Build the Kotlin testbed")
     if kotlin:
         suites.append({"name": "Kotlin testbed build", "kind": "Build", "passed": None,
@@ -350,31 +372,34 @@ def main():
                 if key in job:
                     steps.append({"name": f"{title}: {label}", "rc": job[key], "seconds": "",
                                   "log": rel(os.path.join(gate_dir, f"{job_name}-{log}.log"))})
-    attachments = [{"title": f"{job}: what the workflow's own summary step wrote", "text": read(path)}
-                   for job in (WIRE_JOB, REFERRER_JOB) if job in job_dir
-                   for path in [os.path.join(job_dir[job], f"summary-{job}.md")] if os.path.exists(path)]
     environment = [x for x in (info.get("java"), info.get("host")) if x]
-    environment += [f"{job}:{device(j)[2:]}" for job, j in jobs.items()]
-    if step_named.get("Instrumented tests"):
-        environment.append("Instrumented tests: local bnc_api21 emulator; CI uses API 21 google_apis x86_64")
-    environment += about.get("environment", [])
-    tree = info.get("tree", "")
-    parts = about.get("parts") or ([{"label": "HEAD", "ref": info.get("head", "")[:8], "state": ""}] if info.get("head") else [])
+    environment += [f"{name}: emulator {j['device']['avd']}" for name, j in jobs.items() if j.get("device", {}).get("avd")]
+    for path in glob.glob(os.path.join(run_dir, "instrumented-xml", "TEST-*.xml"))[:1]:
+        emulator = re.match(r"TEST-(?P<avd>.+?)\(AVD\) - (?P<version>[\d.]+)-", os.path.basename(path))
+        if emulator:
+            environment.append(f"Instrumented tests: emulator {emulator['avd']}, Android {emulator['version']}")
+    env = os.environ
+    in_actions = env.get("GITHUB_ACTIONS") == "true"
+    if in_actions:
+        # The job uploads only the pages and the screenshots.
+        for item in scenarios:
+            item["evidence"] = []
+        for suite in suites:
+            suite.pop("report", None)
     results = {
         "schema": results_report.SCHEMA, "platform": "Android",
-        "title": about.get("title", "Android SDK test automation: local run"),
+        "title": f"Android SDK · {env['GITHUB_WORKFLOW']}" if in_actions and env.get("GITHUB_WORKFLOW") else "Android SDK test results",
         "generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "base_dir": run_dir,
-        "summary": about.get("summary", "A local run of the Android SDK's test automation."),
-        "code": {"tree": tree, "parts": parts}, "environment": environment,
-        "run": {"started": info.get("started", ""), "finished": info.get("finished", "")},
-        "suites": suites, "scenarios": scenarios,
-        "tables": [{"title": "Install-referrer scenarios at attribution level NONE", "rows": referrer_rows,
-                    "note": "Job validate-referrer-scenarios: each scenario's capture against its contract, with the "
-                            "run id and click id it was made with."}] if referrer_rows else [],
-        "notes": about.get("notes", []) + ([
-            f"Flaky on this run: {' and '.join(flaky)} failed on an earlier attempt of {REFERRER_JOB} and passed "
-            "when the job ran again on the same build. The table gives each first failure."] if flaky else []),
-        "steps": steps, "attachments": attachments,
+        "code": {"commit": env.get("GITHUB_SHA", "") if in_actions else info.get("head", ""),
+                 "ref": (env.get("GITHUB_HEAD_REF") or env.get("GITHUB_REF_NAME", "")) if in_actions else "",
+                 "tree": info.get("tree", "")},
+        "environment": environment,
+        "run": {"started": info.get("started", ""), "finished": info.get("finished", ""),
+                "url": f"{env['GITHUB_SERVER_URL']}/{env['GITHUB_REPOSITORY']}/actions/runs/{env['GITHUB_RUN_ID']}"
+                       if in_actions and all(env.get(k) for k in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID")) else ""},
+        "suites": suites, "scenarios": scenarios if wire else [],
+        "tables": [{"title": "Install-referrer scenarios at attribution level NONE", "rows": referrer_rows}] if referrer_rows else [],
+        "steps": steps,
     }
     with open(os.path.join(run_dir, "results.json"), "w") as f:
         json.dump(results, f, indent=2)
