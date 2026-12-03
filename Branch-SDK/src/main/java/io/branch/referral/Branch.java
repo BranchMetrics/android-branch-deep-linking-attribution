@@ -1783,6 +1783,8 @@ public class Branch {
         boolean owed;
         // The callback of the sendOpen calls that asked for it while it could not be sent, or null.
         @Nullable BranchReferralInitListener callback;
+        // An earlier call's open credits its launch, so it sends no link_data.
+        boolean sendsNoLink;
 
         KeptOpen(@Nullable JSONObject response, @Nullable JSONObject launchLink, boolean readsNeeded) {
             this.response = response;
@@ -1792,7 +1794,7 @@ public class Branch {
     }
 
     private void sendOpenRequest(@NonNull KeptOpen open) {
-        RequestOpen request = new RequestOpen(context_, open.callback, false, open.response, open.launchLink);
+        RequestOpen request = new RequestOpen(context_, open.callback, false, open.response, open.launchLink, open.sendsNoLink);
         if (open.readsNeeded) {
             enqueueLaunchRequest(request);
         } else {
@@ -1942,6 +1944,7 @@ public class Branch {
             BranchLogger.d("sendOpenAfterDeepLink BranchAttributionLevel: " + prefHelper_.getConsumerProtectionAttributionLevel());
             boolean off = isAttributionOff();
             open = new KeptOpen(response, request.launchLinkForOpen(), off);
+            open.sendsNoLink = request.getSendsNoLink();
             if (off) {
                 // While attribution is off, only the newest response's open is held. It answers the
                 // sendOpen calls of the opens it replaces, and the oldest sendOpen still waiting.
@@ -2241,15 +2244,16 @@ public class Branch {
         if (activity != null) {
             currentActivityReference_ = new WeakReference<>(activity);
         }
+        boolean readsNoNewLink = false;
         // Android rebuilt the screen whose link this call carries, after it was read: not a new tap.
         if (launchScreenObserver_ != null && launchScreenObserver_.takeRebuildCall(uri)) {
-            request.keepLaunchLink();
-            return;
-        }
-        if (uri != null || activity != null) {
+            BranchLogger.v("readLaunchLink: " + uri + " is the link of a screen Android rebuilt, not a new tap");
+            readsNoNewLink = true;
+        } else if (uri != null || activity != null) {
             // Only this launch's link: readAndStripParam saves just the fields it finds. An intent read
-            // before, as after a rotation, yields none, so it keeps the link saved when it was read.
-            if (!isIntentParamsAlreadyConsumed(activity)) {
+            // before, as after a rotation, yields none.
+            readsNoNewLink = isIntentParamsAlreadyConsumed(activity);
+            if (!readsNoNewLink) {
                 prefHelper_.clearLaunchLink();
             }
             readAndStripParam(uri, activity);
@@ -2257,7 +2261,24 @@ public class Branch {
                 launchScreenObserver_.linkRead(uri, activity);
             }
         }
-        request.keepLaunchLink();
+        if (readsNoNewLink && earlierCallSendsLaunchLink()) {
+            BranchLogger.v("readLaunchLink: an earlier call still sends the saved link, so this one sends none");
+            request.keepNoLaunchLink();
+        } else {
+            // Also with no new link: the call that read the saved one may have been cancelled before sending it.
+            request.keepLaunchLink();
+        }
+    }
+
+    // Whether an earlier call's request, which sends the saved launch link, is queued, executing or kept
+    // for sendOpen. While attribution is off only the newest call's open is sent, so none counts.
+    private boolean earlierCallSendsLaunchLink() {
+        synchronized (heldOpenLock_) {
+            if (isAttributionOff()) {
+                return false;
+            }
+            return (requestQueue_ != null && requestQueue_.containsDeepLinkOrOpen()) || !keptOpens_.isEmpty();
+        }
     }
 
     /**

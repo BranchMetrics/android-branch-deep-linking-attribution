@@ -41,6 +41,8 @@ class ScenarioArtifactGuards(unittest.TestCase):
     # Placeholders only: this repo is public, and a capture comes off a real emulator.
     PLACEHOLDERS = {
         "anon_id": {"fixture-anon-id"},
+        "aaid": {"fixture-advertising-id"},
+        "google_advertising_id": {"fixture-advertising-id"},
         "hardware_id": {"00000000fixture"},
         "randomized_bundle_token": {"1111111111111111111"},
         "randomized_device_token": {"2222222222222222222"},
@@ -140,6 +142,9 @@ class ScenarioArtifactGuards(unittest.TestCase):
                     if field in payload:
                         with self.subTest(scenario=scenario, request=index, field=field):
                             self.assertIn(payload[field], allowed, f"{fixture}: {field} is not a placeholder")
+                for name, value in payload.get("advertising_ids", {}).items():
+                    with self.subTest(scenario=scenario, request=index, field=f"advertising_ids.{name}"):
+                        self.assertIn(value, self.PLACEHOLDERS["aaid"], f"{fixture}: advertising_ids.{name} is not a placeholder")
                 for field, pattern in self.PLACEHOLDER_PATTERNS.items():
                     if field in payload:
                         with self.subTest(scenario=scenario, request=index, field=field):

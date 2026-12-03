@@ -47,13 +47,17 @@ internal fun ServerRequestInitSession.putLaunchLink(link: JSONObject) {
     }
 }
 
-/** @param launchLink The launch link fields for this open, or null to send the saved ones. */
+/**
+ * @param launchLink The launch link fields for this open, or null to send the saved ones.
+ * @param sendsNoLink True for the open of a call whose launch an earlier call's open credits: it sends no link_data.
+ */
 internal class RequestOpen @JvmOverloads constructor(
     context: Context,
     callback: Branch.BranchReferralInitListener?,
     isAutoInitialization: Boolean,
     responseData: JSONObject?,
-    private val launchLink: JSONObject? = null
+    private val launchLink: JSONObject? = null,
+    sendsNoLink: Boolean = false
 ) : ServerRequestInitSession(context, Defines.RequestPath.EventsOpen, isAutoInitialization) {
 
     init {
@@ -91,6 +95,9 @@ internal class RequestOpen @JvmOverloads constructor(
                         openPost.put("link_data", installLink)
                     }
                 }
+            }
+            if (sendsNoLink) {
+                openPost.remove("link_data")
             }
             setPost(openPost)
         } catch (ex: JSONException) {

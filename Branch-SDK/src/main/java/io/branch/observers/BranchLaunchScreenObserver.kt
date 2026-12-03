@@ -2,6 +2,7 @@ package io.branch.referral
 
 import android.app.Activity
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import java.lang.ref.WeakReference
@@ -16,8 +17,10 @@ internal class BranchLaunchScreenObserver : Application.ActivityLifecycleCallbac
 
     private val readLinks: MutableSet<String> = Collections.synchronizedSet(HashSet())
 
-    // A screen rebuilt after its link was read, until its first call or until it resumes.
+    // A screen rebuilt after its link was read, and the intent it was rebuilt with, until its first call,
+    // until it holds another intent, or until it resumes.
     private var rebuilt: WeakReference<Activity>? = null
+    private var rebuiltIntent: Intent? = null
 
     /** Records the link a launch call read, as passed and as the screen's intent now holds it. */
     fun linkRead(uri: Uri?, activity: Activity?) {
@@ -29,9 +32,19 @@ internal class BranchLaunchScreenObserver : Application.ActivityLifecycleCallbac
     @Synchronized
     fun takeRebuildCall(uri: Uri?): Boolean {
         val screen = rebuilt?.get() ?: return false
-        if (uri == null || screen.intent?.data != uri) return false
-        rebuilt = null
+        // A screen given a new intent, as by setIntent in onNewIntent, was handed a new tap.
+        if (screen.intent !== rebuiltIntent) {
+            clearRebuilt()
+            return false
+        }
+        if (uri == null || rebuiltIntent?.data != uri) return false
+        clearRebuilt()
         return true
+    }
+
+    private fun clearRebuilt() {
+        rebuilt = null
+        rebuiltIntent = null
     }
 
     override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {
@@ -41,7 +54,7 @@ internal class BranchLaunchScreenObserver : Application.ActivityLifecycleCallbac
 
     @Synchronized
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
-        rebuilt = null
+        clearRebuilt()
         try {
             if (savedInstanceState?.getBoolean(KEY_LINK_USED, false) != true) return
         } catch (e: Exception) {
@@ -50,11 +63,12 @@ internal class BranchLaunchScreenObserver : Application.ActivityLifecycleCallbac
         }
         activity.intent?.data?.let { readLinks.add(it.toString()) }
         rebuilt = WeakReference(activity)
+        rebuiltIntent = activity.intent
     }
 
     @Synchronized
     override fun onActivityResumed(activity: Activity) {
-        if (rebuilt?.get() === activity) rebuilt = null
+        if (rebuilt?.get() === activity) clearRebuilt()
     }
 
     override fun onActivityStarted(activity: Activity) {}

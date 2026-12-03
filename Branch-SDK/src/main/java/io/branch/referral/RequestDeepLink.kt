@@ -27,6 +27,16 @@ internal class RequestDeepLink(
         launchLink = savedLaunchLink(prefHelper_)
     }
 
+    // Set for a call that read no new link while an earlier call's request still sends the saved one:
+    // it sends no link, not even the install referrer's, and its open sends no link_data.
+    @Volatile var sendsNoLink = false
+        private set
+
+    fun keepNoLaunchLink() {
+        launchLink = JSONObject()
+        sendsNoLink = true
+    }
+
     // The click id the install referrer saved for this request.
     @Volatile private var installReferrerClickId: String? = null
 
@@ -44,6 +54,9 @@ internal class RequestDeepLink(
     override fun doFinalUpdateOnBackgroundThread() {
         super.doFinalUpdateOnBackgroundThread()
         launchLink?.let { putLaunchLink(it) }
+        if (sendsNoLink) {
+            LAUNCH_LINK_KEYS.forEach { post.remove(it) }
+        }
         // Before consent off strips the intent fields: its open may be sent after opt-in.
         sentLaunchLink = JSONObject().also { link ->
             for (key in LAUNCH_LINK_KEYS) {
