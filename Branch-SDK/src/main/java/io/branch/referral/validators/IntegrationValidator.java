@@ -20,6 +20,7 @@ import io.branch.referral.BranchSessionStateListener;
 public class IntegrationValidator implements ServerRequestGetAppConfig.IGetAppConfigEvents {
 
     private static IntegrationValidator instance;
+    private static IBranchLoggingCallbacks validatorLoggerCallback;
 
     /** EMT-3862: max time the validator waits for session init before surfacing a config-unavailable diagnostic. */
     private static final long SESSION_INIT_WAIT_MS = 10_000L;
@@ -46,17 +47,26 @@ public class IntegrationValidator implements ServerRequestGetAppConfig.IGetAppCo
             instance = new IntegrationValidator(context);
         }
         
-        IBranchLoggingCallbacks iBranchLoggingCallbacks = new IBranchLoggingCallbacks() {
-            @Override
-            public void onBranchLog(String logMessage, String severityConstantName) {
-                instance.branchLogsStringBuilder.append(logMessage);
-            }
-        };
+        final IBranchLoggingCallbacks previousLoggerCallback = BranchLogger.getLoggerCallback();
+        if (validatorLoggerCallback == null || previousLoggerCallback != validatorLoggerCallback) {
+            validatorLoggerCallback = new IBranchLoggingCallbacks() {
+                @Override
+                public void onBranchLog(String logMessage, String severityConstantName) {
+                    if (previousLoggerCallback != null) {
+                        previousLoggerCallback.onBranchLog(logMessage, severityConstantName);
+                    }
+                    instance.branchLogsStringBuilder.append(logMessage);
+                }
+            };
+        }
 
         // Capture SDK logs for the validator report. Runtime-only, so it writes straight to
         // the logger rather than through pre-init configuration.
-        BranchLogger.setLoggerCallback(iBranchLoggingCallbacks);
-        BranchLogger.setLoggingLevel(BranchLogger.BranchLogLevel.DEBUG);
+        // Chains to the integrator's callback and never lowers their log level.
+        BranchLogger.setLoggerCallback(validatorLoggerCallback);
+        if (BranchLogger.getLoggingLevel().getLevel() < BranchLogger.BranchLogLevel.DEBUG.getLevel()) {
+            BranchLogger.setLoggingLevel(BranchLogger.BranchLogLevel.DEBUG);
+        }
         BranchLogger.setLoggingEnabled(true);
         instance.validateSDKIntegration(context);
         instance.integrationValidatorDialog = new IntegrationValidatorDialog(context);
@@ -69,19 +79,25 @@ public class IntegrationValidator implements ServerRequestGetAppConfig.IGetAppCo
     private void validateSDKIntegration(final Context context) {
         final Branch branch = Branch.getInstance();
 
+        // getInstance() returns null until Branch.initialize(context, config) has run.
+        if (branch == null) {
+            logIntegrationError("Branch is not initialised from your Application class. Please call `Branch.initialize(context, config)` in your Application#onCreate() method.", "https://help.branch.io/developers-hub/docs/android-basic-integration#section-load-branch");
+            return;
+        }
+
         // EMT-3862: ServerRequestGetAppConfig needs a session. On a first cold launch, with init
         // still in flight, enqueuing it immediately fails it with ERR_NO_SESSION and the failure
         // path (onAppConfigAvailable(null)) never shows the validator dialog. Defer the request
         // until the session is initialized. Dev-only diagnostic; it does not change
         // BranchRequestQueue failure semantics.
-        if (branch.canPerformOperations()) {
+        if (branch.canPerformOperations() || branch.getInitState() instanceof BranchSessionState.Initialized) {
             enqueueGetAppConfigRequest(context);
             return;
         }
 
         // The validator exists to diagnose broken integrations, so it must NOT go silent if init
         // fails or never completes. Resolve exactly once: enqueue on Initialized, otherwise surface
-        // the existing config-unavailable diagnostic on Failed or after a timeout. Always deregister
+        // the existing config-unavailable diagnostic after a timeout. Always deregister
         // the observer so it cannot leak the Context held by this validator.
         final AtomicBoolean resolved = new AtomicBoolean(false);
         final Handler handler = new Handler(Looper.getMainLooper());
@@ -106,12 +122,6 @@ public class IntegrationValidator implements ServerRequestGetAppConfig.IGetAppCo
                         branch.removeSessionStateObserver(this);
                         enqueueGetAppConfigRequest(context);
                     }
-                } else if (currentState instanceof BranchSessionState.Failed) {
-                    if (resolved.compareAndSet(false, true)) {
-                        handler.removeCallbacks(onTimeout);
-                        branch.removeSessionStateObserver(this);
-                        onAppConfigAvailable(null);
-                    }
                 }
             }
         };
@@ -135,7 +145,7 @@ public class IntegrationValidator implements ServerRequestGetAppConfig.IGetAppCo
         BranchInstanceCreationValidatorCheck branchInstanceCreationValidatorCheck = new BranchInstanceCreationValidatorCheck();
         boolean result = branchInstanceCreationValidatorCheck.RunTests(context);
         integrationValidatorDialog.SetTestResultForRowItem(1, branchInstanceCreationValidatorCheck.GetTestName(), result, branchInstanceCreationValidatorCheck.GetOutput(context, result), branchInstanceCreationValidatorCheck.GetMoreInfoLink());
-        logOutputForTest(result, "1. Verifying Branch instance creation", "Branch is not initialised from your Application class. Please add `Branch.getInstance();` to your Application#onCreate() method.", "https://help.branch.io/developers-hub/docs/android-basic-integration#section-load-branch");
+        logOutputForTest(result, "1. Verifying Branch instance creation", "Branch is not initialised from your Application class. Please call `Branch.initialize(context, config)` in your Application#onCreate() method.", "https://help.branch.io/developers-hub/docs/android-basic-integration#section-load-branch");
 
         // 2. Verify Branch Keys
         BranchKeysValidatorCheck branchKeysValidatorCheck = new BranchKeysValidatorCheck();
@@ -195,7 +205,7 @@ public class IntegrationValidator implements ServerRequestGetAppConfig.IGetAppCo
             hasRan = true;
             doValidateWithAppConfig(branchAppConfig);
         } else if(branchAppConfig == null){
-            logIntegrationError("Unable to read Dashboard config. Please confirm that your Branch key is properly added to the manifest. Please fix your Dashboard settings.", "https://branch.app.link/link-settings-page");
+            logIntegrationError("Unable to read Dashboard config. Please confirm that the Branch key passed to BranchConfiguration.Builder / Branch.initialize(context, config) is correct. Please fix your Dashboard settings.", "https://branch.app.link/link-settings-page");
         }
     }
 
