@@ -35,6 +35,8 @@ The suite is split by what it judges:
 - `test_late_duplicate_intent.py`: the late_duplicate_intent contracts against their fixtures, a
   link credited again after Android rebuilt its screen, and a new tap's open skipped or sent without
   its link.
+- `test_no_stickiness.py`: the no_stickiness contracts against their fixtures, and an old
+  link coming back on the relaunch or after the return.
 
 `l1_fixtures.py` holds the fixture directory and the scenario-to-fixture map the other
 test files share.

@@ -29,6 +29,8 @@ SCENARIO_FIXTURES = {
     "cold_uriScheme": "cold_uriScheme.txt",
     "late_duplicate_intent": "late_duplicate_intent.txt",
     "late_duplicate_intent_uri_call": "late_duplicate_intent_uri_call.txt",
+    "no_stickiness": "no_stickiness.txt",
+    "no_stickiness_none": "no_stickiness_none.txt",
 }
 
 

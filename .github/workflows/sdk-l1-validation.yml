@@ -40,7 +40,7 @@ permissions:
 jobs:
   validate-wire-logs:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
 
     steps:
       - name: Checkout Repository
@@ -87,6 +87,9 @@ jobs:
       # cold_uriScheme runs between cold_https and the warm runs without wiping, so
       # it must leave the token state the warm scenarios rely on (the run on 7905fe35
       # showed both warm scenarios passing after it).
+      # The two no_stickiness runs need the token too. Each runs its driver's two
+      # methods in two processes, with a force-stop between (TEST_METHODS).
+      # no_stickiness_none sets NONE and wipes app data after itself, so it runs last.
       #
       # One line per command: the emulator-runner action splits `script:` on
       # newlines and runs each through its own `sh -c`, so a multi-line
@@ -112,6 +115,8 @@ jobs:
             TEST_CLASS=H2HotUriSchemeWireTest OUTPUT_LOG=wire-hot_uriScheme.txt CLEAR_LOG=1 ./scripts/run_l1_instrumented.sh
             SCENARIO=late_duplicate_intent ./scripts/run_l1_late_duplicate_intent.sh
             SCENARIO=late_duplicate_intent_uri_call ./scripts/run_l1_late_duplicate_intent.sh
+            TEST_CLASS=N2NoStickinessWireTest TEST_METHODS="linkThenReturnFromRecents relaunchAfterForceStop" OUTPUT_LOG=wire-no_stickiness.txt CLEAR_LOG=1 ./scripts/run_l1_instrumented.sh
+            TEST_CLASS=N2NoStickinessWireTest TEST_METHODS="linkThenReturnFromRecents relaunchAfterForceStop" L1_ATTRIBUTION_LEVEL=NONE OUTPUT_LOG=wire-no_stickiness_none.txt CLEAR_LOG=1 WIPE_AFTER=1 ./scripts/run_l1_instrumented.sh
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -169,6 +174,8 @@ jobs:
           check hot_uriScheme wire-hot_uriScheme.txt
           check late_duplicate_intent wire-late_duplicate_intent.txt wire-late_duplicate_intent.txt.run_id
           check late_duplicate_intent_uri_call wire-late_duplicate_intent_uri_call.txt wire-late_duplicate_intent_uri_call.txt.run_id
+          check no_stickiness wire-no_stickiness.txt
+          check no_stickiness_none wire-no_stickiness_none.txt
           exit $rc
 
       # What the gate actually asserted, on the PR page rather than buried in
@@ -195,7 +202,7 @@ jobs:
             echo "| --- | --- |"
             if [ "${{ steps.validate.outcome }}" = "success" ]; then
               echo "| Cold | cold_firstInstall and cold_https pass; cold_uriScheme wire passes (scheme link not resolved by the server) |"
-              echo "| Negative and guards | organic_open, attribution_none and late_duplicate_intent (both calls) pass, no_stickiness not implemented |"
+              echo "| Negative and guards | organic_open, attribution_none, no_stickiness and late_duplicate_intent (both calls) pass, late_userActivity not implemented |"
               echo "| Warm | warm_https_onNewIntent and warm_uriScheme pass |"
             else
               echo "| Cold | see failures below |"
