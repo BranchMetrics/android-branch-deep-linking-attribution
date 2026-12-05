@@ -6,18 +6,29 @@ renders it as <out>.html and <out>.md. Only the suites the folder has outputs fo
 GitHub Actions job, the commit, branch, workflow name and run page come from the job's environment.
 
 The run folder holds any of:
-  about.txt          "key: value" lines: worktree, head, tree, java, host, started, finished
+  about.txt          "key: value" lines: worktree, head, tree, java, host, started, finished, job status (the
+                     workflow job's status when its report step ran)
   STEPS.txt          one line per step: "<name><TAB>rc=<exit code><TAB><seconds>s<TAB><output file>"
   jvm-xml/           the JUnit XML of :Branch-SDK:testDebugUnitTest, and jvm-report/ Gradle's own report
   instrumented-xml/  the same for :Branch-SDK:connectedDebugAndroidTest, with instrumented-report/
-  gate/              the jobs of .github/workflows/sdk-l1-validation.yml, run locally:
+  gate/              the jobs of .github/workflows/sdk-l1-validation.yml, run locally or by the workflow:
     results.json                each job's emulator, the exit code and time of each line of its emulator
                                 step, and the exit codes of its self-test, validation and summary steps
+    <job>.lines.tsv             instead of results.json, in a workflow run: what scripts/l1_line.sh wrote for
+                                each line of the job's emulator step that ran
+    <job>.txt                   with <job>.lines.tsv: "key: value" lines of the job's emulator and the exit
+                                codes of its validator self-tests and validation steps, empty for a step that
+                                did not run
+    <job>.scenarios.txt         optional: the scenarios the job must validate, one per line
     <job>/wire-*.txt            the job's captures, with their .run_id and .click_id files
     <job>/screenshots/<name>.png optional: the emulator's screen at the end of the scenario named <name>
     <job>-line<N>.log           the output of line N of the job's emulator step
     <job>-validator-tests.log   the output of the job's validator self-test step
     <job>-validate.log          the output of the job's validation step, one ::group:: per scenario
+    tmp/l1-referrer-results.txt the install-referrer job's "<scenario> pass|fail" lines
+
+A scenario the workflow does not validate shows as not run with that reason. Any other scenario of the L1 wire
+gate, or install-referrer scenario, that did not run fails its gate.
 
 Usage: python3 scripts/collect_results.py <run dir> [--validator-dir DIR] [--rerun DIR] [--out BASE]
   --validator-dir  scripts folder of the tested tree, whose validate_l1_logs.py holds the contracts the
@@ -52,6 +63,15 @@ SCENARIOS = [
     ("H2", ["hot_uriScheme"]), ("N1", ["organic_open"]), ("N2", ["no_stickiness", "no_stickiness_none"]),
     ("N3", ["attribution_none"]), ("N4", ["late_duplicate_intent", "late_duplicate_intent_uri_call"]),
 ]
+# Why a scenario that sdk-l1-validation.yml has no check line for did not run.
+NOT_IN_WORKFLOW = "sdk-l1-validation.yml does not run it"
+# The start of a gate's failure line for what did not run, by the job's status.
+NOT_RAN = {"cancelled": "The job was cancelled, and these did not run", "failure": "A step failed, and these did not run"}
+# The failure line for a job that did not succeed when nothing in the report failed, by the job's status.
+JOB_FAILED = {"cancelled": "The job was cancelled before every step ran.",
+              "failure": "A step this report does not cover failed; see the job's log."}
+
+
 def read(path):
     """The text of a file, or "" when it cannot be read."""
     try:
@@ -78,6 +98,28 @@ def key_values(text):
         if sep:
             out.setdefault(key.strip(), value.strip())
     return out
+
+
+def gate_jobs(gate_dir):
+    """{job name: job} of a gate folder, from its results.json, or else from each <job>.lines.tsv and <job>.txt a
+    workflow's report step wrote, in the same shape."""
+    saved = read(os.path.join(gate_dir, "results.json"))
+    if saved:
+        return json.loads(saved).get("jobs", {})
+    jobs = {}
+    for path in sorted(glob.glob(os.path.join(gate_dir, "*.lines.tsv"))):
+        name = os.path.basename(path)[:-len(".lines.tsv")]
+        info = key_values(read(os.path.join(gate_dir, f"{name}.txt")))
+        job = {"device": {"avd": info.get("emulator", "")}, "lines": []}
+        for line in read(path).splitlines():
+            parts = line.split("\t", 2)
+            if len(parts) == 3:
+                job["lines"].append({"line": parts[2], "exit": int(parts[0]), "seconds": int(parts[1])})
+        for key, field in (("validator self-tests", "validator_tests_exit"), ("validation", "validate_exit")):
+            if info.get(key, "").isdigit():
+                job[field] = int(info[key])
+        jobs[name] = job
+    return jobs
 
 
 def validation_blocks(text):
@@ -195,11 +237,15 @@ def gradle_suite(run_dir, name, kind, xml_dir, report_dir, step, detail):
     return suite
 
 
-def unittest_suite(run_dir, log):
-    """The validator self-tests' counts, from the output of python3 -m unittest in the file named log."""
-    text = read(os.path.join(run_dir, log))
+def unittest_suite(run_dir, log, exit_code=None):
+    """The validator self-tests' counts, from the output of python3 -m unittest in the file named log, relative to
+    run_dir; exit_code is the step's exit code, or None when it is not known."""
+    text = read(os.path.join(run_dir, log)) if log else ""
     ran = re.search(r"^Ran (\d+) tests?", text, re.M)
     if not ran:
+        if exit_code:
+            return {"name": "L1 validator self-tests", "kind": "Self-tests", "result": "fail", "passed": None,
+                    "failures": [f"python3 -m unittest exited {exit_code} before it ran the tests; see the job's log"]}
         return {"name": "L1 validator self-tests", "kind": "Self-tests", "result": "not run", "passed": None}
     total = int(ran.group(1))
     bad = re.search(r"^FAILED \((.*)\)", text, re.M)
@@ -226,7 +272,7 @@ def main():
     info = key_values(read(os.path.join(run_dir, "about.txt")))
     attempts = {}  # job name: [(gate folder, job)], oldest first
     for gate_dir in [os.path.join(run_dir, "gate")] + [os.path.abspath(d) for d in args.rerun]:
-        for job_name, job in json.loads(read(os.path.join(gate_dir, "results.json")) or "{}").get("jobs", {}).items():
+        for job_name, job in gate_jobs(gate_dir).items():
             attempts.setdefault(job_name, []).append((gate_dir, job))
     jobs = {name: runs[-1][1] for name, runs in attempts.items()}
     job_dir = {name: runs[-1][0] for name, runs in attempts.items()}
@@ -258,8 +304,9 @@ def main():
             failures += fails
             if check:
                 checks.append(check)
-        elif job.get("validate_exit") is not None and ran:
-            failures.append("the validation step has no output for it")
+        elif ran:
+            failures.append("the validation step has no output for it" if job.get("validate_exit") is not None
+                            else "not validated: the validation step did not run")
         if not ran:
             return "not run", checks, failures, None
         return ("fail" if failures else "pass"), checks, failures, (n, line)
@@ -306,7 +353,8 @@ def main():
         if result == "pass" and "not run" in results:
             failures.append("part of the scenario did not run")
             result = "fail"
-        scenarios.append({"id": sid, "names": names, "result": result,
+        reason = NOT_IN_WORKFLOW if result == "not run" and checked and not any(n in checked for n in names) else ""
+        scenarios.append({"id": sid, "names": names, "result": result, "reason": reason,
                           "requests": requests, "asserts": asserts, "checks": checks, "failures": failures,
                           "evidence": evidence, "wire": tables, "screenshots": shots})
 
@@ -321,38 +369,57 @@ def main():
 
     referrer = jobs.get(REFERRER_JOB, {})
     referrer_runs = attempts.get(REFERRER_JOB, [])
+    referrer_dir = referrer_runs[-1][0] if referrer_runs else os.path.join(run_dir, "gate")
     earlier = [referrer_outcomes(gate_dir) for gate_dir, _ in referrer_runs[:-1]]
+    outcomes = referrer_outcomes(referrer_dir) if referrer_runs else {}
+    if referrer_runs:
+        for name in read(os.path.join(referrer_dir, f"{REFERRER_JOB}.scenarios.txt")).split():
+            outcomes.setdefault(name, ("not run", []))
     referrer_rows, flaky = [], []
-    for name, (result, failures) in (referrer_outcomes(referrer_runs[-1][0]) if referrer_runs else {}).items():
+    for name, (result, failures) in outcomes.items():
         before = [(n, o[name][1]) for n, o in enumerate(earlier, start=1) if o.get(name, ("pass",))[0] == "fail"]
         if before and result == "pass":
             flaky.append(name)
         referrer_rows.append({"name": name, "result": result, "failures": failures,
                               "requests": [{"label": "", "counts": request_counts(
-                                  validator, os.path.join(referrer_runs[-1][0], REFERRER_JOB, f"wire-{name}.txt"))}]})
+                                  validator, os.path.join(referrer_dir, REFERRER_JOB, f"wire-{name}.txt"))}]})
 
-    def job_result(job, items):
+    job_status = info.get("job status", "")
+
+    def gate_suite(name, job_name, job, items, labels, **extra):
+        """A CI gate suite for one job: fail when a line of its emulator step or its validation failed or did
+        not run, when one of its items failed, or when an item labelled in labels did not run with no reason."""
+        suite = dict({"name": name, "kind": "CI gate", "passed": None,
+                      "detail": f"sdk-l1-validation.yml, job {job_name}"}, **extra)
         if not job:
-            return "not run"
+            return dict(suite, result="not run")
+        missing = [label for label, item in zip(labels, items) if item["result"] == "not run" and not item.get("reason")]
         bad = any(line["exit"] != 0 for line in job.get("lines", [])) or job.get("validate_exit") != 0
-        return "fail" if bad or any(i["result"] == "fail" for i in items) else "pass"
+        suite["result"] = "fail" if bad or missing or any(i["result"] == "fail" for i in items) else "pass"
+        suite["failures"] = [f"{NOT_RAN.get(job_status, 'These did not run')}: {', '.join(missing)}"] if missing else []
+        return suite
 
-
-    rp, rf, _ = results_report.tally(referrer_rows)
+    # A scenario that did not run fails the gate, so it counts with the failed ones.
+    rp, rf, rn = results_report.tally(referrer_rows)
+    rf += rn
+    self_tests_log = next((log for log in (os.path.join(wire_dir, f"{WIRE_JOB}-validator-tests.log"),
+                                           os.path.join(referrer_dir, f"{REFERRER_JOB}-validator-tests.log"))
+                           if os.path.exists(log)), None)
+    self_tests_exit = next((job.get("validator_tests_exit") for job in (wire, referrer)
+                            if job.get("validator_tests_exit") is not None), None)
     suites = [
         gradle_suite(run_dir, "JVM unit tests", "Unit tests", "jvm-xml", "jvm-report", step_named.get("JVM unit tests"),
                      "unit-tests.yml · :Branch-SDK:testDebugUnitTest"),
-        {"name": "L1 wire gate", "kind": "CI gate", "passed": None, "result": job_result(wire, scenarios),
-         "detail": f"sdk-l1-validation.yml, job {WIRE_JOB}"},
-        {"name": "Install-referrer scenarios", "kind": "CI gate", "result": job_result(referrer, referrer_rows),
-         "passed": rp if referrer_rows else None, "failed": rf, "skipped": 0,
-         "detail": f"sdk-l1-validation.yml, job {REFERRER_JOB}"
-                   + (f" · attempt {len(referrer_runs)}, after a flaky attempt" if flaky else "")},
+        gate_suite("L1 wire gate", WIRE_JOB, wire, scenarios, [f"{s['id']} {s['names'][0]}" for s in scenarios]),
+        gate_suite("Install-referrer scenarios", REFERRER_JOB, referrer, referrer_rows,
+                   [row["name"] for row in referrer_rows], passed=rp if referrer_rows else None, failed=rf, skipped=0,
+                   detail=f"sdk-l1-validation.yml, job {REFERRER_JOB}"
+                          + (f" · attempt {len(referrer_runs)}, after a flaky attempt" if flaky else "")),
         dict(gradle_suite(run_dir, "Instrumented tests", "Instrumented tests", "instrumented-xml", "instrumented-report",
                           step_named.get("Instrumented tests"),
                           "unit-and-instrumented-tests-action.yml · API 21 emulator"),
              gate=False),
-        unittest_suite(run_dir, rel(os.path.join(wire_dir, f"{WIRE_JOB}-validator-tests.log"))),
+        unittest_suite(run_dir, rel(self_tests_log) if self_tests_log else None, self_tests_exit),
     ]
     suites = [suite for suite in suites if suite["result"] != "not run"]
     kotlin = step_named.get("Build the Kotlin testbed")
@@ -381,11 +448,12 @@ def main():
     env = os.environ
     in_actions = env.get("GITHUB_ACTIONS") == "true"
     if in_actions:
-        # The job uploads only the pages and the screenshots.
+        # The job uploads only the pages, the screenshots and Gradle's report of the JVM unit tests.
         for item in scenarios:
             item["evidence"] = []
         for suite in suites:
-            suite.pop("report", None)
+            if not suite.get("report", {}).get("href", "").startswith("jvm-report" + os.sep):
+                suite.pop("report", None)
     results = {
         "schema": results_report.SCHEMA, "platform": "Android",
         "title": f"Android SDK · {env['GITHUB_WORKFLOW']}" if in_actions and env.get("GITHUB_WORKFLOW") else "Android SDK test results",
@@ -401,6 +469,10 @@ def main():
         "tables": [{"title": "Install-referrer scenarios at attribution level NONE", "rows": referrer_rows}] if referrer_rows else [],
         "steps": steps,
     }
+    if job_status and job_status != "success" and results_report.overall(results) != "fail":
+        suites.append({"name": "Workflow job", "kind": "CI job", "result": "fail", "passed": None,
+                       "detail": f"job status: {job_status}",
+                       "failures": [JOB_FAILED.get(job_status, f"The job's status was {job_status}.")]})
     with open(os.path.join(run_dir, "results.json"), "w") as f:
         json.dump(results, f, indent=2)
     out = args.out or os.path.join(run_dir, "report")

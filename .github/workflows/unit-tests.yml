@@ -26,14 +26,45 @@ jobs:
           java-version: "17"
 
       - name: Run unit tests
+        id: unit
         run: ./gradlew :Branch-SDK:testDebugUnitTest
 
       - name: Build Kotlin testbed
+        id: kotlin
         run: ./gradlew :Branch-SDK-Testbed-Kotlin:assembleDebug
 
+      # The run summary is the report. continue-on-error so the report cannot change the job's result.
+      - name: Report the results
+        id: report
+        if: always()
+        continue-on-error: true
+        run: |
+          R="$RUNNER_TEMP/unit-results"
+          mkdir -p "$R/jvm-xml" "$R/jvm-report"
+          cp Branch-SDK/build/test-results/testDebugUnitTest/*.xml "$R/jvm-xml/" 2>/dev/null || true
+          cp -R Branch-SDK/build/reports/tests/testDebugUnitTest/. "$R/jvm-report/" 2>/dev/null || true
+          # A STEPS.txt line for a step that ran, with its exit code from its outcome.
+          step () {
+            case "$2" in success) rc=0 ;; failure) rc=1 ;; *) return 0 ;; esac
+            printf '%s\trc=%s\t0s\tthe job log\n' "$1" "$rc"
+          }
+          {
+            step "JVM unit tests (:Branch-SDK:testDebugUnitTest)" "${{ steps.unit.outcome }}"
+            step "Build the Kotlin testbed (:Branch-SDK-Testbed-Kotlin:assembleDebug)" "${{ steps.kotlin.outcome }}"
+          } > "$R/STEPS.txt"
+          echo "job status: ${{ job.status }}" > "$R/about.txt"
+          python3 scripts/collect_results.py "$R"
+          cat "$R/report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      # The report, and Gradle's own report of the unit tests, which the report links to.
       - name: Save test report
         if: success() || failure()
         uses: actions/upload-artifact@v4
         with:
           name: unit-test-report
-          path: Branch-SDK/build/reports/tests/testDebugUnitTest
+          path: |
+            ${{ runner.temp }}/unit-results/report.html
+            ${{ runner.temp }}/unit-results/report.md
+            ${{ runner.temp }}/unit-results/results.json
+            ${{ runner.temp }}/unit-results/jvm-report/
+          if-no-files-found: ignore

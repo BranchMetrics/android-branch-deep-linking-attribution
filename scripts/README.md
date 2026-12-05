@@ -104,7 +104,8 @@ It writes `results.json`, then a report as HTML and Markdown, with only the
 suites the folder has outputs for. The docstring at the top of the script lists
 the files it reads. In a GitHub Actions job it takes the commit, branch,
 workflow name and run link from the job's environment, and the pages link only
-to the screenshots.
+to what the job uploads with them: the screenshots, and Gradle's report of the
+JVM unit tests.
 
 ```bash
 python3 scripts/collect_results.py path/to/run --validator-dir path/to/tested/tree/scripts
@@ -123,8 +124,25 @@ to the /v3/deeplink before it, which the capture logs. Link fields
 and flags show their values; device identifiers, keys, addresses and
 timestamps show only whether they are present. Under each table, the request
 and response logs show every request's body and the response logged for it,
-with device identifiers, keys, addresses and timestamps redacted. When the run folder has
+with device identifiers, keys, addresses and the request's own timestamps
+redacted. Link data and each response's `data` show whole apart from device
+identifiers, including the link's `+click_timestamp`, `+link_click_id` and
+`~id`. When the run folder has
 `gate/<job>/screenshots/<scenario>.png`, the report shows it next to the table.
+
+In `sdk-l1-validation.yml`, every line of an emulator step runs through
+`l1_line.sh`, which runs the line and, when `L1_RESULTS` names a folder,
+appends the line's exit code and time to `$L1_RESULTS/lines.tsv`. For a line
+that names its scenario (`OUTPUT_LOG=wire-<scenario>.txt` or
+`COLD_SCENARIO=<scenario>`), it also keeps the emulator's last screen while a
+TestBed activity was in front as `$L1_RESULTS/screenshots/<scenario>.png`.
+Each job's "Report the results" step copies those files, the captures and the
+validator's output into a run folder on the runner, runs `collect_results.py`
+on it, and uploads only the report and the screenshots.
+
+```bash
+L1_RESULTS=path/to/folder ./scripts/l1_line.sh TEST_CLASS=N1OrganicOpenWireTest OUTPUT_LOG=wire-organic_open.txt ./scripts/run_l1_instrumented.sh
+```
 
 `results_report.py` renders one run's `results.json` as HTML and Markdown, and
 `collect_results.py` calls it. The iOS repo keeps an identical copy of it;
