@@ -2,6 +2,7 @@ package io.branch.referral
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -24,6 +25,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 
 /**
  * EMT-4087: one tap on a link is credited once. When Android rebuilds the screen a link opened, after a
@@ -40,6 +42,8 @@ class LaunchScreenRebuildTest : BranchTestBase() {
         @Volatile var holdFirstDeepLink = false
         val firstDeepLinkReleased = CountDownLatch(1)
         @Volatile var failFirstOpen = false
+        // Matches every /v3/deeplink, also one that sends no link, as a deferred deep link match on an install does.
+        @Volatile var matchEveryDeepLink = false
 
         override fun doRestfulGet(url: String?): BranchResponse = BranchResponse("{}", 200)
 
@@ -48,7 +52,7 @@ class LaunchScreenRebuildTest : BranchTestBase() {
                 val body = JSONObject(payload.toString())
                 deepLinks.add(body)
                 if (holdFirstDeepLink && deepLinks.size == 1) firstDeepLinkReleased.await(10, TimeUnit.SECONDS)
-                BranchResponse(if (LINK_FIELDS.any { body.has(it) }) CLICKED_BODY else ORGANIC_BODY, 200)
+                BranchResponse(if (matchEveryDeepLink || LINK_FIELDS.any { body.has(it) }) CLICKED_BODY else ORGANIC_BODY, 200)
             }
             url.orEmpty().endsWith("v3/events/open") -> {
                 opens.add(JSONObject(payload.toString()))
@@ -74,6 +78,7 @@ class LaunchScreenRebuildTest : BranchTestBase() {
 
     @After
     override fun tearDownBase() {
+        setReferrerInstallId(PrefHelper.NO_STRING_VALUE)
         setProcessState(Lifecycle.State.CREATED)
         super.tearDownBase()
         Branch.shutDown()
@@ -291,6 +296,62 @@ class LaunchScreenRebuildTest : BranchTestBase() {
     }
 
     @Test
+    fun installLaunch_referrerReadFinishesAfterTheScreenWasRebuilt_theRebuiltCallSendsNoClickId() {
+        val referrerRead = CountDownLatch(1)
+        useInstallReferrer(REFERRER_CLICK_ID, referrerRead)
+        val intent = linkIntent(LINK_A)
+        val first = screen(intent).create()
+        Branch.getInstance().requestDeepLinkData(first.get()) { _, _ -> }
+
+        // The user turns the phone before the install referrer read finishes.
+        val rotated = screen(intent).create(Bundle().also { first.saveInstanceState(it) })
+        Branch.getInstance().requestDeepLinkData(rotated.get()) { _, _ -> }
+        referrerRead.countDown()
+        awaitOpens(2)
+
+        assertEquals(REFERRER_CLICK_ID, remote.deepLinks[0].optString(Defines.Jsonkey.LinkIdentifier.key))
+        assertNotCredited(1)
+    }
+
+    @Test
+    fun installLaunch_screenRebuiltAndTheFirstOpenFailed_theRebuiltCallsOpenSendsNoClickId() {
+        useInstallReferrer(REFERRER_CLICK_ID)
+        remote.failFirstOpen = true
+        val intent = linkIntent(LINK_A)
+        val first = screen(intent).create()
+        remote.holdFirstDeepLink = true
+        Branch.getInstance().requestDeepLinkData(first.get()) { _, _ -> }
+        awaitDeepLinks(1)
+
+        val rotated = screen(intent).create(Bundle().also { first.saveInstanceState(it) })
+        Branch.getInstance().requestDeepLinkData(rotated.get()) { _, _ -> }
+        remote.firstDeepLinkReleased.countDown()
+        awaitOpens(2)
+
+        // The failed open left the referrer's click id saved.
+        assertFalse("open 1 sends the referrer's click id: ${remote.opens[1]}", remote.opens[1].has(Defines.Jsonkey.LinkIdentifier.key))
+        assertNotCredited(1)
+    }
+
+    @Test
+    fun installLaunch_serverAlsoMatchesTheRebuiltCallsDeepLink_creditsTheLinkOnce() {
+        remote.matchEveryDeepLink = true
+        val intent = linkIntent(LINK_A)
+        val first = screen(intent).create()
+        remote.holdFirstDeepLink = true
+        Branch.getInstance().requestDeepLinkData(first.get()) { _, _ -> }
+        awaitDeepLinks(1)
+
+        val rotated = screen(intent).create(Bundle().also { first.saveInstanceState(it) })
+        Branch.getInstance().requestDeepLinkData(rotated.get()) { _, _ -> }
+        remote.firstDeepLinkReleased.countDown()
+        awaitOpens(2)
+
+        assertCreditedOnce(LINK_A)
+        assertNotCredited(1)
+    }
+
+    @Test
     fun activityCall_restoredScreenThatMakesNoOnCreateCall_creditsTheLinkFromOnNewIntent() {
         val first = screen(linkIntent(LINK_A)).create()
         Branch.getInstance().requestDeepLinkData(first.get()) { _, _ -> }
@@ -369,6 +430,30 @@ class LaunchScreenRebuildTest : BranchTestBase() {
         assertEquals(link, credited[0].optString(Defines.Jsonkey.AndroidAppLinkURL.key))
     }
 
+    /** The install referrer read saves clickId, as a click-through install's does, once release is counted down. */
+    private fun useInstallReferrer(clickId: String, release: CountDownLatch? = null) {
+        setReferrerInstallId(clickId)
+        val observer = object : SystemObserver() {
+            override fun fetchAdId(context: Context, callback: AdsParamsFetchEvents?) {
+                thread { callback?.onAdsParamsFetchFinished() }
+            }
+
+            override fun fetchInstallReferrer(context: Context, callback: InstallReferrerFetchEvents?) {
+                thread {
+                    release?.await(10, TimeUnit.SECONDS)
+                    PrefHelper.getInstance(context).linkClickIdentifier = clickId
+                    callback?.onInstallReferrersFinished()
+                }
+            }
+        }
+        DeviceInfo::class.java.getDeclaredField("systemObserver_").apply { isAccessible = true }
+            .set(DeviceInfo.getInstance(), observer)
+    }
+
+    private fun setReferrerInstallId(clickId: String) {
+        AppStoreReferrer::class.java.getDeclaredField("installID_").apply { isAccessible = true }.set(null, clickId)
+    }
+
     private fun setProcessState(state: Lifecycle.State) {
         (ProcessLifecycleOwner.get().lifecycle as LifecycleRegistry).currentState = state
         Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
@@ -407,6 +492,7 @@ class LaunchScreenRebuildTest : BranchTestBase() {
         const val SCHEME_LINK = "exampleapp://open?link_click_id=123456"
         const val LINK_DATA = "link_data"
         const val CLICKED = "+clicked_branch_link"
+        const val REFERRER_CLICK_ID = "referrer-click-id"
         val LINK_FIELDS = listOf(
             Defines.Jsonkey.AndroidAppLinkURL.key,
             Defines.Jsonkey.External_Intent_URI.key,
