@@ -23,6 +23,7 @@ import org.robolectric.android.controller.ActivityController
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * EMT-4087: one tap on a link is credited once. When Android rebuilds the screen a link opened, after a
@@ -189,7 +190,7 @@ class LaunchScreenRebuildTest : BranchTestBase() {
     }
 
     @Test
-    fun activityCall_screenRebuiltBeforeTheFirstDeepLinkReturns_creditsTheLinkOnce() {
+    fun activityCall_screenRebuiltBeforeTheFirstDeepLinkReturns_creditsTheLinkOnceAndRoutesTheRebuiltScreen() {
         val intent = linkIntent(LINK_A)
         val first = screen(intent).create()
         remote.holdFirstDeepLink = true
@@ -198,16 +199,18 @@ class LaunchScreenRebuildTest : BranchTestBase() {
 
         // The user turns the phone while the first /v3/deeplink is still waiting for its response.
         val rotated = screen(intent).create(Bundle().also { first.saveInstanceState(it) })
-        Branch.getInstance().requestDeepLinkData(rotated.get()) { _, _ -> }
+        val rebuiltParams = AtomicReference<JSONObject?>()
+        Branch.getInstance().requestDeepLinkData(rotated.get()) { params, _ -> rebuiltParams.set(params) }
         remote.firstDeepLinkReleased.countDown()
         awaitOpens(2)
 
         assertCreditedOnce(LINK_A)
         assertNotCredited(1)
+        assertRoutesToTheLink(rebuiltParams.get())
     }
 
     @Test
-    fun uriCall_screenRebuiltBeforeTheFirstDeepLinkReturns_creditsTheLinkOnce() {
+    fun uriCall_screenRebuiltBeforeTheFirstDeepLinkReturns_creditsTheLinkOnceAndRoutesTheRebuiltScreen() {
         val intent = linkIntent(LINK_A)
         val first = screen(intent).create()
         remote.holdFirstDeepLink = true
@@ -215,28 +218,34 @@ class LaunchScreenRebuildTest : BranchTestBase() {
         awaitDeepLinks(1)
 
         val rotated = screen(intent).create(Bundle().also { first.saveInstanceState(it) })
-        Branch.getInstance().requestDeepLinkData(rotated.get().intent.data) { _, _ -> }
+        val rebuiltParams = AtomicReference<JSONObject?>()
+        Branch.getInstance().requestDeepLinkData(rotated.get().intent.data) { params, _ -> rebuiltParams.set(params) }
         remote.firstDeepLinkReleased.countDown()
         awaitOpens(2)
 
         assertCreditedOnce(LINK_A)
         assertNotCredited(1)
+        assertRoutesToTheLink(rebuiltParams.get())
     }
 
     @Test
-    fun activityCall_calledTwiceForOneLaunch_creditsTheLinkOnce() {
+    fun activityCall_calledTwiceForOneLaunch_creditsTheLinkOnceAndRoutesBothCalls() {
         val screen = screen(linkIntent(LINK_A)).create()
         remote.holdFirstDeepLink = true
-        Branch.getInstance().requestDeepLinkData(screen.get()) { _, _ -> }
+        val firstParams = AtomicReference<JSONObject?>()
+        Branch.getInstance().requestDeepLinkData(screen.get()) { params, _ -> firstParams.set(params) }
         awaitDeepLinks(1)
 
         // The app calls again for the same launch, as from both onStart and onNewIntent.
-        Branch.getInstance().requestDeepLinkData(screen.get()) { _, _ -> }
+        val secondParams = AtomicReference<JSONObject?>()
+        Branch.getInstance().requestDeepLinkData(screen.get()) { params, _ -> secondParams.set(params) }
         remote.firstDeepLinkReleased.countDown()
         awaitOpens(2)
 
         assertCreditedOnce(LINK_A)
         assertNotCredited(1)
+        assertRoutesToTheLink(firstParams.get())
+        assertRoutesToTheLink(secondParams.get())
     }
 
     @Test
@@ -256,7 +265,7 @@ class LaunchScreenRebuildTest : BranchTestBase() {
     }
 
     @Test
-    fun automaticOpensOff_screenRebuiltBeforeTheAppSendsTheOpen_creditsTheLinkOnce() {
+    fun automaticOpensOff_screenRebuiltBeforeTheAppSendsTheOpen_creditsTheLinkOnceAndRoutesTheRebuiltScreen() {
         Branch.shutDown()
         Branch.initialize(context, BranchConfiguration.Builder("key_live_test123").setAutomaticOpenEvents(false).build())
         Branch.getInstance().setBranchRemoteInterface(remote)
@@ -268,7 +277,8 @@ class LaunchScreenRebuildTest : BranchTestBase() {
 
         // The first call's open waits for sendOpen when the user turns the phone.
         val rotated = screen(intent).create(Bundle().also { first.saveInstanceState(it) })
-        Branch.getInstance().requestDeepLinkData(rotated.get()) { _, _ -> }
+        val rebuiltParams = AtomicReference<JSONObject?>()
+        Branch.getInstance().requestDeepLinkData(rotated.get()) { params, _ -> rebuiltParams.set(params) }
         awaitDeepLinks(2)
         settle(300)
         Branch.getInstance().sendOpen(null)
@@ -277,6 +287,7 @@ class LaunchScreenRebuildTest : BranchTestBase() {
 
         assertCreditedOnce(LINK_A)
         assertNotCredited(1)
+        assertRoutesToTheLink(rebuiltParams.get())
     }
 
     @Test
@@ -345,6 +356,13 @@ class LaunchScreenRebuildTest : BranchTestBase() {
         assertFalse("open $index credits a link: ${remote.opens[index]}", remote.opens[index].has(LINK_DATA))
     }
 
+    /** The callback, and getLatestReferringParams() after it, report the link. */
+    private fun assertRoutesToTheLink(params: JSONObject?) {
+        assertTrue("the callback reports the link: $params", params?.optBoolean(CLICKED) == true)
+        val latest = Branch.getInstance().latestReferringParams
+        assertTrue("getLatestReferringParams() reports the link: $latest", latest.optBoolean(CLICKED))
+    }
+
     private fun assertCreditedOnce(link: String) {
         val credited = remote.opens.filter { it.has(LINK_DATA) }
         assertEquals("one open credits a link: ${remote.opens}", 1, credited.size)
@@ -388,6 +406,7 @@ class LaunchScreenRebuildTest : BranchTestBase() {
         const val LINK_C = "https://example.app.link/linkC"
         const val SCHEME_LINK = "exampleapp://open?link_click_id=123456"
         const val LINK_DATA = "link_data"
+        const val CLICKED = "+clicked_branch_link"
         val LINK_FIELDS = listOf(
             Defines.Jsonkey.AndroidAppLinkURL.key,
             Defines.Jsonkey.External_Intent_URI.key,

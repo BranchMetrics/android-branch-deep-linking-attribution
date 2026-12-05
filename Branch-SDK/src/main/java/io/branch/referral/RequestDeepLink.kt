@@ -105,22 +105,27 @@ internal class RequestDeepLink(
         try {
             val responseJson = response.`object`
 
-            if (responseJson.has(Defines.Jsonkey.LinkClickID.key)) {
-                prefHelper_.linkClickID = responseJson.getString(Defines.Jsonkey.LinkClickID.key)
+            // A call that sent no link keeps the earlier call's link: the queue sent that call's request first.
+            if (sendsNoLink) {
+                BranchLogger.v("RequestDeepLink: sent no link, so it keeps the earlier call's sessionParams")
             } else {
-                prefHelper_.linkClickID = PrefHelper.NO_STRING_VALUE
-            }
-
-            if (responseJson.has(Defines.Jsonkey.Data.key)) {
-                val params = responseJson.getString(Defines.Jsonkey.Data.key)
-                prefHelper_.sessionParams = params
-                // An install from a link keeps that link's params as the first referring params.
-                if (isInstallLaunch() && prefHelper_.installParams == PrefHelper.NO_STRING_VALUE &&
-                    JSONObject(params).optBoolean(Defines.Jsonkey.Clicked_Branch_Link.key)) {
-                    prefHelper_.installParams = params
+                if (responseJson.has(Defines.Jsonkey.LinkClickID.key)) {
+                    prefHelper_.linkClickID = responseJson.getString(Defines.Jsonkey.LinkClickID.key)
+                } else {
+                    prefHelper_.linkClickID = PrefHelper.NO_STRING_VALUE
                 }
-            } else {
-                prefHelper_.sessionParams = PrefHelper.NO_STRING_VALUE
+
+                if (responseJson.has(Defines.Jsonkey.Data.key)) {
+                    val params = responseJson.getString(Defines.Jsonkey.Data.key)
+                    prefHelper_.sessionParams = params
+                    // An install from a link keeps that link's params as the first referring params.
+                    if (isInstallLaunch() && prefHelper_.installParams == PrefHelper.NO_STRING_VALUE &&
+                        JSONObject(params).optBoolean(Defines.Jsonkey.Clicked_Branch_Link.key)) {
+                        prefHelper_.installParams = params
+                    }
+                } else {
+                    prefHelper_.sessionParams = PrefHelper.NO_STRING_VALUE
+                }
             }
 
             // While attribution is off no open clears it, so a process that dies before going to the
