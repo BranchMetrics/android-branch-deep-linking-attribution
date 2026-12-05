@@ -27,6 +27,17 @@ internal class RequestDeepLink(
         launchLink = savedLaunchLink(prefHelper_)
     }
 
+    // Set for a call that read no new link while an earlier call's request still sends the saved one. Its
+    // /v3/deeplink and its open send no link, not even the install referrer's; its open sends no link_data, not
+    // even the install's; and its response leaves sessionParams and linkClickID as the earlier call's response saved them.
+    @Volatile var sendsNoLink = false
+        private set
+
+    fun keepNoLaunchLink() {
+        launchLink = JSONObject()
+        sendsNoLink = true
+    }
+
     // The click id the install referrer saved for this request.
     @Volatile private var installReferrerClickId: String? = null
 
@@ -34,6 +45,7 @@ internal class RequestDeepLink(
     fun keepInstallReferrerClickId(clickId: String) {
         if (clickId.isBlank() || clickId == PrefHelper.NO_STRING_VALUE) return
         installReferrerClickId = clickId
+        if (sendsNoLink) return
         val link = launchLink ?: return
         if (link.has(Defines.Jsonkey.LinkIdentifier.key)) return
         launchLink = JSONObject(link.toString()).put(Defines.Jsonkey.LinkIdentifier.key, clickId)
@@ -43,7 +55,7 @@ internal class RequestDeepLink(
 
     override fun doFinalUpdateOnBackgroundThread() {
         super.doFinalUpdateOnBackgroundThread()
-        launchLink?.let { putLaunchLink(it) }
+        launchLink?.let { putLaunchLink(it, keepReferrerLink = !sendsNoLink) }
         // Before consent off strips the intent fields: its open may be sent after opt-in.
         sentLaunchLink = JSONObject().also { link ->
             for (key in LAUNCH_LINK_KEYS) {
@@ -92,22 +104,27 @@ internal class RequestDeepLink(
         try {
             val responseJson = response.`object`
 
-            if (responseJson.has(Defines.Jsonkey.LinkClickID.key)) {
-                prefHelper_.linkClickID = responseJson.getString(Defines.Jsonkey.LinkClickID.key)
+            // A call that sent no link keeps the earlier call's link: the queue sent that call's request first.
+            if (sendsNoLink) {
+                BranchLogger.v("RequestDeepLink: sent no link, so it keeps the earlier call's sessionParams")
             } else {
-                prefHelper_.linkClickID = PrefHelper.NO_STRING_VALUE
-            }
-
-            if (responseJson.has(Defines.Jsonkey.Data.key)) {
-                val params = responseJson.getString(Defines.Jsonkey.Data.key)
-                prefHelper_.sessionParams = params
-                // An install from a link keeps that link's params as the first referring params.
-                if (isInstallLaunch() && prefHelper_.installParams == PrefHelper.NO_STRING_VALUE &&
-                    JSONObject(params).optBoolean(Defines.Jsonkey.Clicked_Branch_Link.key)) {
-                    prefHelper_.installParams = params
+                if (responseJson.has(Defines.Jsonkey.LinkClickID.key)) {
+                    prefHelper_.linkClickID = responseJson.getString(Defines.Jsonkey.LinkClickID.key)
+                } else {
+                    prefHelper_.linkClickID = PrefHelper.NO_STRING_VALUE
                 }
-            } else {
-                prefHelper_.sessionParams = PrefHelper.NO_STRING_VALUE
+
+                if (responseJson.has(Defines.Jsonkey.Data.key)) {
+                    val params = responseJson.getString(Defines.Jsonkey.Data.key)
+                    prefHelper_.sessionParams = params
+                    // An install from a link keeps that link's params as the first referring params.
+                    if (isInstallLaunch() && prefHelper_.installParams == PrefHelper.NO_STRING_VALUE &&
+                        JSONObject(params).optBoolean(Defines.Jsonkey.Clicked_Branch_Link.key)) {
+                        prefHelper_.installParams = params
+                    }
+                } else {
+                    prefHelper_.sessionParams = PrefHelper.NO_STRING_VALUE
+                }
             }
 
             // While attribution is off no open clears it, so a process that dies before going to the
