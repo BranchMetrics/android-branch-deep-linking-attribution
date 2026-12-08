@@ -40,9 +40,11 @@ import java.io.UnsupportedEncodingException;
 import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
 import java.net.URLEncoder;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -297,6 +299,11 @@ public class Branch {
 
     private boolean isInstantDeepLinkPossible = false;
     private BranchActivityLifecycleObserver activityLifeCycleObserver;
+
+    // Intents Branch handled but could not mark, because another thread changed the extras at the same moment.
+    private final Set<Intent> intentsMarkedInMemory_ =
+            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<Intent, Boolean>()));
+
     /* Flag to turn on or off instant deeplinking feature. IDL is disabled by default */
     private static boolean enableInstantDeepLinking = false;
     private final TrackingController trackingController;
@@ -968,7 +975,8 @@ public class Branch {
     
     private boolean isIntentParamsAlreadyConsumed(Activity activity) {
         boolean result = activity != null && activity.getIntent() != null &&
-                activity.getIntent().getBooleanExtra(Defines.IntentKeys.BranchLinkUsed.getKey(), false);
+                (intentsMarkedInMemory_.contains(activity.getIntent()) ||
+                activity.getIntent().getBooleanExtra(Defines.IntentKeys.BranchLinkUsed.getKey(), false));
         BranchLogger.v("isIntentParamsAlreadyConsumed " + result);
         return result;
     }
@@ -2240,7 +2248,12 @@ public class Branch {
                 // Send app links only if URL is not skipped.
                 prefHelper_.setAppLink(data.toString());
             }
-            intent.putExtra(Defines.IntentKeys.BranchLinkUsed.getKey(), true);
+            try {
+                intent.putExtra(Defines.IntentKeys.BranchLinkUsed.getKey(), true);
+            } catch (RuntimeException e) {
+                intentsMarkedInMemory_.add(intent);
+                BranchLogger.w("Could not mark the Intent as used, another thread changed it at the same time: " + e);
+            }
             activity.setIntent(intent);
         }
     }
