@@ -1,4 +1,7 @@
 # Branch Android SDK change log
+- v5.22.1
+  - Fix for possible exception when processing the intent.
+
 - v5.22.0
   - Add Samsung MAPS pre-install attribution. Call `Branch.getInstance().setSamsungMapsAppTrackingId("<your app tracking ID>")` before `Branch.sessionBuilder(activity).init()`, and add to `AndroidManifest.xml`:
     ```
