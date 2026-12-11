@@ -81,6 +81,11 @@ def read(path):
         return ""
 
 
+def unreadable(error):
+    """The failure line for a part of the run the report could not read, which fails that part."""
+    return f"the report could not read this: {type(error).__name__}: {error}"
+
+
 def load_validator(scripts_dir):
     """Imports validate_l1_logs.py from scripts_dir."""
     sys.path.insert(0, scripts_dir)
@@ -225,7 +230,11 @@ def first_index(folder):
 def gradle_suite(run_dir, name, kind, xml_dir, report_dir, step, detail):
     """A suite's counts from its JUnit XML, with a link to Gradle's own report."""
     suite = {"name": name, "kind": kind, "detail": detail, "seconds": step["seconds"] if step else None}
-    counts = junit(os.path.join(run_dir, xml_dir))
+    try:
+        counts = junit(os.path.join(run_dir, xml_dir))
+    except Exception as error:  # a truncated JUnit XML file fails the suite, and the rest of the report still builds
+        suite.update(result="fail", passed=None, failures=[unreadable(error)])
+        return suite
     if counts is None:
         suite.update(result="not run" if not step else "fail", passed=None,
                      failures=[f"no test results; see {step['log']}"] if step else [])
@@ -316,39 +325,43 @@ def main():
         results, checks, failures, requests, asserts, evidence, tables, shots = [], [], [], [], [], [], [], []
         for name in names:
             result, name_checks, name_failures, where = judge_name(wire, name, blocks)
-            results.append(result)
             prefix = f"{name}: " if len(names) > 1 else ""
             checks += [prefix + c for c in name_checks]
             failures += [prefix + f for f in name_failures]
-            capture = rel(os.path.join(wire_dir, WIRE_JOB, f"wire-{name}.txt"))
-            requests.append({"label": name if len(names) > 1 else "",
-                             "counts": request_counts(validator, os.path.join(run_dir, capture))})
             try:
-                contract = validator.contract_for(name)
-            except Exception:  # a scenario with no contract on the tested tree
-                contract = None
-            if contract:
-                asserts += [prefix + a for a in results_report.describe_contract(contract)]
-            path = os.path.join(run_dir, capture)
-            entries = parsed(validator, path)
-            if entries is not None:
-                run_id_file = checked.get(name)
-                run_id = read(os.path.join(wire_dir, WIRE_JOB, run_id_file)).strip() if run_id_file else None
-                tables.append({"label": name if len(names) > 1 else "",
-                               "rows": marker_rows(validator, name, path, contract, run_id or None)
-                               + results_report.wire_rows(validator, entries, contract,
-                                                          results_report.deeplink_responses(read(path))),
-                               "logs": results_report.request_logs(read(path), collapse=True)})
-            shot = os.path.join(wire_dir, WIRE_JOB, "screenshots", f"{name}.png")
-            if os.path.exists(shot):
-                shots.append({"label": f"The emulator at the end of {name}" if len(names) > 1 else
-                              "The emulator at the end of the scenario", "href": rel(shot)})
-            if checked.get(name):
-                asserts.append(f"{prefix}its links carry this run's l1_run_id")
-            if os.path.exists(os.path.join(run_dir, capture)):
-                evidence.append({"label": f"{name} capture" if len(names) > 1 else "capture", "href": capture})
-            if where:
-                evidence.append({"label": f"line {where[0]} output", "href": rel(os.path.join(wire_dir, f"{WIRE_JOB}-line{where[0]}.log"))})
+                capture = rel(os.path.join(wire_dir, WIRE_JOB, f"wire-{name}.txt"))
+                requests.append({"label": name if len(names) > 1 else "",
+                                 "counts": request_counts(validator, os.path.join(run_dir, capture))})
+                try:
+                    contract = validator.contract_for(name)
+                except Exception:  # a scenario with no contract on the tested tree
+                    contract = None
+                if contract:
+                    asserts += [prefix + a for a in results_report.describe_contract(contract)]
+                path = os.path.join(run_dir, capture)
+                entries = parsed(validator, path)
+                if entries is not None:
+                    run_id_file = checked.get(name)
+                    run_id = read(os.path.join(wire_dir, WIRE_JOB, run_id_file)).strip() if run_id_file else None
+                    tables.append({"label": name if len(names) > 1 else "",
+                                   "rows": marker_rows(validator, name, path, contract, run_id or None)
+                                   + results_report.wire_rows(validator, entries, contract,
+                                                              results_report.deeplink_responses(read(path))),
+                                   "logs": results_report.request_logs(read(path), collapse=True)})
+                shot = os.path.join(wire_dir, WIRE_JOB, "screenshots", f"{name}.png")
+                if os.path.exists(shot):
+                    shots.append({"label": f"The emulator at the end of {name}" if len(names) > 1 else
+                                  "The emulator at the end of the scenario", "href": rel(shot)})
+                if checked.get(name):
+                    asserts.append(f"{prefix}its links carry this run's l1_run_id")
+                if os.path.exists(os.path.join(run_dir, capture)):
+                    evidence.append({"label": f"{name} capture" if len(names) > 1 else "capture", "href": capture})
+                if where:
+                    evidence.append({"label": f"line {where[0]} output", "href": rel(os.path.join(wire_dir, f"{WIRE_JOB}-line{where[0]}.log"))})
+            except Exception as error:  # this name fails, and the rest of the report still builds
+                result = "fail"
+                failures.append(prefix + unreadable(error))
+            results.append(result)
         result = "fail" if "fail" in results else ("not run" if all(r == "not run" for r in results) else "pass")
         if result == "pass" and "not run" in results:
             failures.append("part of the scenario did not run")
@@ -380,9 +393,12 @@ def main():
         before = [(n, o[name][1]) for n, o in enumerate(earlier, start=1) if o.get(name, ("pass",))[0] == "fail"]
         if before and result == "pass":
             flaky.append(name)
+        try:
+            counts = request_counts(validator, os.path.join(referrer_dir, REFERRER_JOB, f"wire-{name}.txt"))
+        except Exception as error:  # this scenario fails, and the rest of the report still builds
+            counts, result, failures = None, "fail", failures + [unreadable(error)]
         referrer_rows.append({"name": name, "result": result, "failures": failures,
-                              "requests": [{"label": "", "counts": request_counts(
-                                  validator, os.path.join(referrer_dir, REFERRER_JOB, f"wire-{name}.txt"))}]})
+                              "requests": [{"label": "", "counts": counts}]})
 
     job_status = info.get("job status", "")
 

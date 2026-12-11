@@ -126,7 +126,7 @@ class OverallTests(unittest.TestCase):
 class CollectResultsTests(unittest.TestCase):
     """collect_results.py on a run folder laid out as the workflows' report steps leave it."""
 
-    def _collect(self, files, actions=True):
+    def _collect(self, files, actions=True, validator_dir=None):
         run_dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, run_dir)
         for name, text in files.items():
@@ -137,7 +137,8 @@ class CollectResultsTests(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")}
         if actions:
             env["GITHUB_ACTIONS"] = "true"
-        subprocess.run([sys.executable, COLLECT, run_dir], env=env, check=True, capture_output=True)
+        args = ["--validator-dir", validator_dir] if validator_dir else []
+        subprocess.run([sys.executable, COLLECT, run_dir] + args, env=env, check=True, capture_output=True)
         with open(os.path.join(run_dir, "results.json")) as f:
             results = json.load(f)
         with open(os.path.join(run_dir, "report.md")) as f:
@@ -221,6 +222,55 @@ class CollectResultsTests(unittest.TestCase):
         self.assertEqual((gate["passed"], gate["failed"]), (1, 1))
         rows = {row["name"]: row["result"] for row in results["tables"][0]["rows"]}
         self.assertEqual(rows, {"none_referrer_install": "pass", "none_organic_install": "not run"})
+
+    def _raising_validator(self, capture):
+        """A scripts folder whose validate_l1_logs.py is the real one, except that parse_branch_logs raises for the
+        capture named capture, beside a link to this repo's workflows, which collect_results.py reads."""
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root)
+        os.makedirs(os.path.join(root, "scripts"))
+        os.makedirs(os.path.join(root, ".github"))
+        os.symlink(WORKFLOWS, os.path.join(root, ".github", "workflows"))
+        with open(os.path.join(root, "scripts", "validate_l1_logs.py"), "w") as f:
+            f.write(f"""import importlib.util
+import sys
+sys.path.insert(0, {THIS_DIR!r})
+_spec = importlib.util.spec_from_file_location("real_validator", {os.path.join(THIS_DIR, "validate_l1_logs.py")!r})
+_real = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_real)
+globals().update({{k: v for k, v in vars(_real).items() if not k.startswith("__")}})
+
+
+def parse_branch_logs(path):
+    if path.endswith({capture!r}):
+        raise ValueError("a truncated log line")
+    return _real.parse_branch_logs(path)
+""")
+        return os.path.join(root, "scripts")
+
+    def test_a_scenario_the_report_cannot_read_fails_and_the_rest_of_the_report_still_builds(self):
+        broken, other = CHECKED[0], CHECKED[1]
+        files = self._wire_run()
+        files.update({f"gate/{WIRE}/wire-{broken}.txt": "", f"gate/{WIRE}/wire-{other}.txt": ""})
+        results, md = self._collect(files, validator_dir=self._raising_validator(f"wire-{broken}.txt"))
+        scenario = self._scenario(results, broken)
+        self.assertEqual(scenario["result"], "fail")
+        self.assertIn("the report could not read this: ValueError: a truncated log line",
+                      [f.split(": ", 1)[-1] if f.startswith(broken + ": ") else f for f in scenario["failures"]])
+        self.assertEqual(len(results["scenarios"]), len(cr.SCENARIOS))
+        self.assertEqual(self._suite(results, "L1 wire gate")["result"], "fail")
+        self.assertIn("**FAIL**", md)
+        self.assertIn("a truncated log line", md)
+
+    def test_a_truncated_junit_file_fails_its_suite_and_the_rest_of_the_report_still_builds(self):
+        files = {"about.txt": "job status: success\n",
+                 "STEPS.txt": "JVM unit tests (:Branch-SDK:testDebugUnitTest)\trc=0\t5s\tthe job log\n",
+                 "jvm-xml/TEST-io.branch.SomeTest.xml": '<?xml version="1.0"?><testsuite tests="3"'}
+        results, md = self._collect(files)
+        suite = self._suite(results, "JVM unit tests")
+        self.assertEqual(suite["result"], "fail")
+        self.assertTrue(suite["failures"][0].startswith("the report could not read this: ParseError"), suite)
+        self.assertIn("**FAIL**", md)
 
     def test_unit_tests_that_left_no_results_fail(self):
         results, md = self._collect({
@@ -315,6 +365,22 @@ class ReportStepWiringTests(unittest.TestCase):
         for name, step in steps:
             self.assertIn('echo "job status: ${{ job.status }}"', step, name)
             self.assertIn("continue-on-error: true", step, name)
+
+    def test_a_report_step_that_failed_still_leaves_a_line_in_the_run_summary(self):
+        name = 'Write to the run summary that "Report the results" failed'
+        steps = [(job, step_text(job_text(L1_WORKFLOW, job), name)) for job in self.JOBS]
+        steps.append(("unit-tests.yml", step_text(read(WORKFLOWS, "unit-tests.yml"), name)))
+        for job, step in steps:
+            self.assertIn("steps.report.outcome == 'failure'", step, job)
+            self.assertIn('>> "$GITHUB_STEP_SUMMARY"', step, job)
+
+    def test_no_command_in_a_report_step_can_end_it_before_the_report(self):
+        steps = [(job, step_text(job_text(L1_WORKFLOW, job), "Report the results")) for job in self.JOBS]
+        steps.append(("unit-tests.yml", step_text(read(WORKFLOWS, "unit-tests.yml"), "Report the results")))
+        for job, step in steps:
+            for line in step.split("python3 scripts/collect_results.py", 1)[0].splitlines():
+                if re.match(r"\s*(cp|sed|\./scripts/)", line):
+                    self.assertTrue(line.rstrip().endswith("|| true"), (job, line))
 
     def test_the_report_names_the_emulator_the_job_starts(self):
         for job, emulator in self.JOBS.items():
