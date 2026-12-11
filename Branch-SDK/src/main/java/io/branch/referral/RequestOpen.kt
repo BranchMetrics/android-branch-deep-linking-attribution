@@ -30,12 +30,12 @@ internal fun savedLaunchLink(prefHelper: PrefHelper): JSONObject {
 }
 
 /**
- * Replaces the launch link fields in the post with link's. On an install launch, the ones the install
- * referrer saves after requestDeepLinkData is called stay when link has none.
+ * Replaces the launch link fields in the post with link's. On an install launch, unless keepReferrerLink is
+ * false, the ones the install referrer saves after requestDeepLinkData is called stay when link has none.
  */
-internal fun ServerRequestInitSession.putLaunchLink(link: JSONObject) {
+internal fun ServerRequestInitSession.putLaunchLink(link: JSONObject, keepReferrerLink: Boolean = true) {
     val fromReferrer = when {
-        !isInstallLaunch() -> emptyList()
+        !keepReferrerLink || !isInstallLaunch() -> emptyList()
         prefHelper_.isFullAppConversion -> listOf(Defines.Jsonkey.LinkIdentifier.key, Defines.Jsonkey.AndroidAppLinkURL.key)
         else -> listOf(Defines.Jsonkey.LinkIdentifier.key)
     }
@@ -47,13 +47,18 @@ internal fun ServerRequestInitSession.putLaunchLink(link: JSONObject) {
     }
 }
 
-/** @param launchLink The launch link fields for this open, or null to send the saved ones. */
+/**
+ * @param launchLink The launch link fields for this open, or null to send the saved ones.
+ * @param sendsNoLink True for the open of a call whose launch an earlier call's open credits: it sends no link_data
+ * and not the install referrer's link_identifier.
+ */
 internal class RequestOpen @JvmOverloads constructor(
     context: Context,
     callback: Branch.BranchReferralInitListener?,
     isAutoInitialization: Boolean,
     responseData: JSONObject?,
-    private val launchLink: JSONObject? = null
+    private val launchLink: JSONObject? = null,
+    private val sendsNoLink: Boolean = false
 ) : ServerRequestInitSession(context, Defines.RequestPath.EventsOpen, isAutoInitialization) {
 
     init {
@@ -74,7 +79,8 @@ internal class RequestOpen @JvmOverloads constructor(
                     Defines.Jsonkey.RandomizedBundleToken.key,
                     rbt)
             }
-            if(responseData != null && responseData.has("data")){
+            // The open of a call whose launch an earlier call's open credits sends no link_data.
+            if(!sendsNoLink && responseData != null && responseData.has("data")){
                 val dataString = responseData.getString("data")
                 val dataJSON = JSONObject(dataString)
                 // Only a matched link: api-open records any link_data as referring link data.
@@ -83,7 +89,7 @@ internal class RequestOpen @JvmOverloads constructor(
                 }
             }
             // An install's open with no link_data of its own carries the install's link, also after a failed lookup.
-            if (!openPost.has("link_data") && isInstallLaunch()) {
+            if (!sendsNoLink && !openPost.has("link_data") && isInstallLaunch()) {
                 val installParams = prefHelper_.installParams
                 if (installParams != PrefHelper.NO_STRING_VALUE) {
                     val installLink = JSONObject(installParams)
@@ -103,7 +109,7 @@ internal class RequestOpen @JvmOverloads constructor(
 
     override fun doFinalUpdateOnBackgroundThread() {
         super.doFinalUpdateOnBackgroundThread()
-        launchLink?.let { putLaunchLink(it) }
+        launchLink?.let { putLaunchLink(it, keepReferrerLink = !sendsNoLink) }
     }
 
     override fun onRequestSucceeded(response: ServerResponse, branch: Branch) {

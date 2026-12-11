@@ -158,12 +158,6 @@ class BranchRequestQueueAdapter private constructor(context: Context) {
         BranchLogger.v("BranchRequestQueueAdapter.hasUser result: $result")
         return result
     }
-    fun containsOpen(): Boolean {
-        BranchLogger.v("BranchRequestQueueAdapter.containsOpen called")
-        val result = newQueue.containsOpen()
-        BranchLogger.v("BranchRequestQueueAdapter.containsOpen result: $result")
-        return result
-    }
 
     /** Whether a deep link or open request is queued or executing. */
     fun containsDeepLinkOrOpen(): Boolean {
@@ -213,6 +207,9 @@ class BranchRequestQueueAdapter private constructor(context: Context) {
         BranchLogger.v("BranchRequestQueueAdapter.remove result: $result")
         return result
     }
+    /** Removes a cancelled call's request that wasn't sent, handing its launch link to a later call that left the link to it. */
+    fun removeCancelled(request: ServerRequest): Boolean = newQueue.removeCancelled(request)
+
     fun insertRequestAtFront(request: ServerRequest) {
         BranchLogger.v("BranchRequestQueueAdapter.insertRequestAtFront called for: ${request::class.simpleName}")
         newQueue.insertRequestAtFront(request)
