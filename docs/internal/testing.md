@@ -61,6 +61,8 @@ Each artifact holds `report.html`, `report.md` (the same text as the run summary
 
 Each L1 scenario gets a table of the requests it sent, with each check its contract makes, and under it the request and response logs. Device identifiers, keys, addresses and the request's own timestamps show as `<redacted>`. Link data and each response's `data` show whole apart from device identifiers, so a link's `+click_timestamp`, `+link_click_id` and `~id` show. The raw captures and the validator output stay on the runner.
 
+The install-referrer job's report, in the run summary as well as `l1-referrer-report`, lists each scenario with its result, the requests it sent and its first failure lines.
+
 Every line of an L1 emulator step runs through `scripts/l1_line.sh`, which records the line's exit code for the report. The emulator-runner action stops at the first line that fails, so the report names that line, and the scenarios after it show as not run.
 
 A job that failed or was cancelled never reports PASS. In an L1 job, a scenario that did not run, or ran but was not validated, fails the gate. A scenario `sdk-l1-validation.yml` has no `check` line for shows as not run, with that reason.

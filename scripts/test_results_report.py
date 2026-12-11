@@ -123,6 +123,29 @@ class OverallTests(unittest.TestCase):
         self.assertEqual(rr.result_text({"result": "pass", "reason": "why"}), "pass")
 
 
+class MarkdownTests(unittest.TestCase):
+
+    def test_the_run_summary_names_each_failing_table_row_and_its_failure(self):
+        failed = "FAILED: Expected 1 '/v3/events/open', got 0"
+        counts = {"/v3/deeplink": 1}
+        results = {
+            "title": "t", "scenarios": [],
+            "suites": [{"name": "Install-referrer scenarios", "result": "fail", "passed": 1, "failed": 1,
+                        "skipped": 0}],
+            "tables": [{"title": "Install-referrer scenarios at attribution level NONE", "rows": [
+                {"name": "none_referrer_install", "result": "fail", "failures": [failed],
+                 "requests": [{"label": "", "counts": counts}]},
+                {"name": "none_organic_install", "result": "pass", "failures": [],
+                 "requests": [{"label": "", "counts": counts}]}]}],
+        }
+        md = rr.markdown(results)
+        self.assertIn("| `none_referrer_install` | fail | 1 /v3/deeplink |", md)
+        self.assertIn("| `none_organic_install` | pass | 1 /v3/deeplink |", md)
+        self.assertIn(f"- `none_referrer_install`: {failed}", md)
+        # The table is not counted again as a row of the Suites table.
+        self.assertEqual(md.count("| Install-referrer scenarios"), 1)
+
+
 class CollectResultsTests(unittest.TestCase):
     """collect_results.py on a run folder laid out as the workflows' report steps leave it."""
 
@@ -377,10 +400,13 @@ class ReportStepWiringTests(unittest.TestCase):
     def test_no_command_in_a_report_step_can_end_it_before_the_report(self):
         steps = [(job, step_text(job_text(L1_WORKFLOW, job), "Report the results")) for job in self.JOBS]
         steps.append(("unit-tests.yml", step_text(read(WORKFLOWS, "unit-tests.yml"), "Report the results")))
+        # Each cp, sed or ./scripts/ command anywhere on a line, such as in an if's body, up to the next ";".
+        command = re.compile(r"(?:^|[;&|(]|\bthen|\bdo)\s*((?:cp |sed |\./scripts/)[^;\n]*)", re.M)
         for job, step in steps:
-            for line in step.split("python3 scripts/collect_results.py", 1)[0].splitlines():
-                if re.match(r"\s*(cp|sed|\./scripts/)", line):
-                    self.assertTrue(line.rstrip().endswith("|| true"), (job, line))
+            commands = [m[1] for m in command.finditer(step.split("python3 scripts/collect_results.py", 1)[0])]
+            self.assertTrue(commands, job)
+            for c in commands:
+                self.assertTrue(c.rstrip().endswith("|| true"), (job, c))
 
     def test_the_report_names_the_emulator_the_job_starts(self):
         for job, emulator in self.JOBS.items():
@@ -402,6 +428,12 @@ class ReportStepWiringTests(unittest.TestCase):
         for job in self.JOBS:
             step = step_text(job_text(L1_WORKFLOW, job), "Upload the report")
             self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", step, job)
+
+    def test_a_failed_report_upload_cannot_fail_the_job(self):
+        steps = [(job, step_text(job_text(L1_WORKFLOW, job), "Upload the report")) for job in self.JOBS]
+        steps.append(("unit-tests.yml", step_text(read(WORKFLOWS, "unit-tests.yml"), "Save test report")))
+        for job, step in steps:
+            self.assertIn("continue-on-error: true", step, job)
 
 
 if __name__ == "__main__":
