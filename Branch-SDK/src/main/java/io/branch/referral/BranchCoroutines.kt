@@ -92,5 +92,5 @@ private suspend fun Branch.requestLaunchDeepLinkData(uri: Uri?, activity: Activi
         // continuation, and removing before enqueueing would let the request send anyway.
         readLaunchLink(uri, activity, request)
         enqueueLaunchRequest(request)
-        continuation.invokeOnCancellation { requestQueue_.remove(request) }
+        continuation.invokeOnCancellation { requestQueue_.removeCancelled(request) }
     }

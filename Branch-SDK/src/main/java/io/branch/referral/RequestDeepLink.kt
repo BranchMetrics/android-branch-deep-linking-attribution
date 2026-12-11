@@ -30,12 +30,21 @@ internal class RequestDeepLink(
     // Set for a call that read no new link while an earlier call's request still sends the saved one. Its
     // /v3/deeplink and its open send no link, not even the install referrer's; its open sends no link_data, not
     // even the install's; and its response leaves sessionParams and linkClickID as the earlier call's response saved them.
+    // While attribution is off its /v3/deeplink still sends the saved link: one without a link isn't sent then, and its
+    // callback needs the link.
     @Volatile var sendsNoLink = false
         private set
 
     fun keepNoLaunchLink() {
-        launchLink = JSONObject()
+        keepLaunchLink()
         sendsNoLink = true
+    }
+
+    /** Sends the launch link of an earlier call's request that was cancelled before it was sent, and left it to this one. */
+    fun takeLaunchLink(cancelled: RequestDeepLink) {
+        cancelled.launchLink?.let { launchLink = JSONObject(it.toString()) }
+        if (installReferrerClickId == null) installReferrerClickId = cancelled.installReferrerClickId
+        sendsNoLink = false
     }
 
     // The click id the install referrer saved for this request.
@@ -45,7 +54,6 @@ internal class RequestDeepLink(
     fun keepInstallReferrerClickId(clickId: String) {
         if (clickId.isBlank() || clickId == PrefHelper.NO_STRING_VALUE) return
         installReferrerClickId = clickId
-        if (sendsNoLink) return
         val link = launchLink ?: return
         if (link.has(Defines.Jsonkey.LinkIdentifier.key)) return
         launchLink = JSONObject(link.toString()).put(Defines.Jsonkey.LinkIdentifier.key, clickId)
@@ -55,7 +63,11 @@ internal class RequestDeepLink(
 
     override fun doFinalUpdateOnBackgroundThread() {
         super.doFinalUpdateOnBackgroundThread()
-        launchLink?.let { putLaunchLink(it, keepReferrerLink = !sendsNoLink) }
+        if (!sendsNoLink || Branch.getInstance()?.trackingController?.isTrackingDisabled == true) {
+            launchLink?.let { putLaunchLink(it) }
+        } else {
+            putLaunchLink(JSONObject(), keepReferrerLink = false)
+        }
         // Before consent off strips the intent fields: its open may be sent after opt-in.
         sentLaunchLink = JSONObject().also { link ->
             for (key in LAUNCH_LINK_KEYS) {
@@ -66,9 +78,9 @@ internal class RequestDeepLink(
 
     /**
      * The launch link fields for its open, which may be sent after a later call changed the saved ones:
-     * the ones it sent, or the ones it kept if it was never sent.
+     * none if it sends no link, else the ones it sent, or the ones it kept if it was never sent.
      */
-    fun launchLinkForOpen(): JSONObject? = sentLaunchLink ?: launchLink
+    fun launchLinkForOpen(): JSONObject? = if (sendsNoLink) JSONObject() else sentLaunchLink ?: launchLink
 
     init {
         callback_ = callback

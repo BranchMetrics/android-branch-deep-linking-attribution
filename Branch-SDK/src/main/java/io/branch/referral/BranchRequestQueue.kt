@@ -908,6 +908,26 @@ class BranchRequestQueue private constructor(private val context: Context) {
     }
     
     /**
+     * Removes a cancelled call's request that wasn't sent. When it sends a launch link and the next RequestDeepLink
+     * queued after it sends none because of it, that one sends the link instead.
+     */
+    fun removeCancelled(request: ServerRequest): Boolean {
+        synchronized(queueList) {
+            val index = queueList.indexOf(request)
+            if (index < 0) return false
+            queueList.removeAt(index)
+            if (request is RequestDeepLink && !request.sendsNoLink) {
+                val next = queueList.drop(index).filterIsInstance<RequestDeepLink>().firstOrNull()
+                if (next != null && next.sendsNoLink) {
+                    BranchLogger.v("removeCancelled: the next call sends the cancelled call's launch link")
+                    next.takeLaunchLink(request)
+                }
+            }
+            return true
+        }
+    }
+
+    /**
      * Insert request at front (matches original API)
      */
     fun insertRequestAtFront(request: ServerRequest) {

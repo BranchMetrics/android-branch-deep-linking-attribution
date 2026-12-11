@@ -18,7 +18,8 @@ internal class BranchLaunchScreenObserver : Application.ActivityLifecycleCallbac
     private val readLinks: MutableSet<String> = Collections.synchronizedSet(HashSet())
 
     // A screen rebuilt after its link was read, and the intent it was rebuilt with, until its first call,
-    // until it holds another intent, or until it resumes.
+    // until it holds another intent, or until it pauses. Android pauses a screen before onNewIntent, so a
+    // call from onResume is still the rebuilt screen's own.
     private var rebuilt: WeakReference<Activity>? = null
     private var rebuiltIntent: Intent? = null
 
@@ -67,12 +68,12 @@ internal class BranchLaunchScreenObserver : Application.ActivityLifecycleCallbac
     }
 
     @Synchronized
-    override fun onActivityResumed(activity: Activity) {
+    override fun onActivityPaused(activity: Activity) {
         if (rebuilt?.get() === activity) clearRebuilt()
     }
 
     override fun onActivityStarted(activity: Activity) {}
-    override fun onActivityPaused(activity: Activity) {}
+    override fun onActivityResumed(activity: Activity) {}
     override fun onActivityStopped(activity: Activity) {}
     override fun onActivityDestroyed(activity: Activity) {}
 

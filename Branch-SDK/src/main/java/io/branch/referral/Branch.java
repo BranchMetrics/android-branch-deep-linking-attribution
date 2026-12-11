@@ -1785,6 +1785,8 @@ public class Branch {
         @Nullable BranchReferralInitListener callback;
         // An earlier call's open credits its launch, so it sends no link_data.
         boolean sendsNoLink;
+        // Kept before the process last went to the background, so a call made after it can't leave its link to this one.
+        boolean earlierVisit;
 
         KeptOpen(@Nullable JSONObject response, @Nullable JSONObject launchLink, boolean readsNeeded) {
             this.response = response;
@@ -1887,8 +1889,16 @@ public class Branch {
         }
     }
 
-    /** With setAutomaticOpenEvents(false), sends the opens the app hasn't sent. Called at a process background. */
+    /**
+     * Marks the kept opens as an earlier visit's and, with setAutomaticOpenEvents(false), sends the opens the
+     * app hasn't sent. Called at a process background.
+     */
     void sendOpenAtBackground() {
+        synchronized (heldOpenLock_) {
+            for (KeptOpen open : keptOpens_) {
+                open.earlierVisit = true;
+            }
+        }
         if (automaticOpenEvents_) {
             return;
         }
@@ -1906,6 +1916,7 @@ public class Branch {
             for (int i = openWaiters_.size() - waiting.size(); i > 0; i--) {
                 KeptOpen open = new KeptOpen(null, new JSONObject(), true);
                 open.owed = true;
+                open.earlierVisit = true;
                 open.callback = openWaiters_.remove(0);
                 keptOpens_.add(open);
             }
@@ -1946,6 +1957,17 @@ public class Branch {
             open = new KeptOpen(response, request.launchLinkForOpen(), off);
             open.sendsNoLink = request.getSendsNoLink();
             if (off) {
+                // A call that sends no link leaves the held open, which is the earlier call's and credits the
+                // launch, and only adds its own sendOpen to it.
+                KeptOpen held = keptOpens_.peekLast();
+                if (open.sendsNoLink && held != null) {
+                    held.owed |= request.sendOpenWhenAnswered;
+                    if (!openWaiters_.isEmpty()) {
+                        held.callback = bothCallbacks(held.callback, openWaiters_.remove(0));
+                    }
+                    BranchLogger.v("sendOpenAfterDeepLink: this call sent no link, so the held open stays");
+                    return;
+                }
                 // While attribution is off, only the newest response's open is held. It answers the
                 // sendOpen calls of the opens it replaces, and the oldest sendOpen still waiting.
                 open.owed = request.sendOpenWhenAnswered;
@@ -2270,14 +2292,20 @@ public class Branch {
         }
     }
 
-    // Whether an earlier call's request, which sends the saved launch link, is queued, executing or kept
-    // for sendOpen. While attribution is off only the newest call's open is sent, so none counts.
+    // Whether an earlier call's request, which sends the saved launch link, is queued or executing, or its
+    // open is kept for sendOpen or held while attribution is off. Also while attribution is off: the level
+    // can change before either response, and the held open then stays the earlier call's.
     private boolean earlierCallSendsLaunchLink() {
         synchronized (heldOpenLock_) {
-            if (isAttributionOff()) {
-                return false;
+            if (requestQueue_ != null && requestQueue_.containsDeepLinkOrOpen()) {
+                return true;
             }
-            return (requestQueue_ != null && requestQueue_.containsDeepLinkOrOpen()) || !keptOpens_.isEmpty();
+            for (KeptOpen open : keptOpens_) {
+                if (!open.earlierVisit) {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 
