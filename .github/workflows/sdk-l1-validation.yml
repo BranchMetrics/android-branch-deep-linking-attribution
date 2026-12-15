@@ -46,6 +46,12 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v5
 
+      # "Report the results" reads this folder, and scripts/l1_line.sh writes into l1-lines.
+      - name: Start the results folder
+        run: |
+          mkdir -p "$RUNNER_TEMP/l1-results/gate" "$RUNNER_TEMP/l1-lines"
+          echo "started: $(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$RUNNER_TEMP/l1-results/about.txt"
+
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -93,9 +99,13 @@ jobs:
       #
       # One line per command: the emulator-runner action splits `script:` on
       # newlines and runs each through its own `sh -c`, so a multi-line
-      # construct here would not survive.
+      # construct here would not survive. It stops at the first line that fails.
+      # scripts/l1_line.sh runs each line and records its exit code, and the
+      # emulator's screen for its scenario, under L1_RESULTS for the report.
       - name: Run Instrumented Tests (Generate Activity) and Pull Logs
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          L1_RESULTS: ${{ runner.temp }}/l1-lines
         with:
           api-level: 30
           target: google_apis
@@ -104,17 +114,17 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
           script: |
-            TEST_CLASS=N1OrganicOpenWireTest OUTPUT_LOG=wire-organic_open.txt CLEAR_LOG=1 WIPE_FIRST=1 ./scripts/run_l1_instrumented.sh
-            COLD_SCENARIO=attribution_none L1_ATTRIBUTION_LEVEL=NONE CLEAR_LOG=1 WIPE_FIRST=1 WIPE_AFTER=1 ./scripts/run_l1_instrumented.sh
-            COLD_SCENARIO=cold_firstInstall COLD_WIPE=1 LINK_LOG=wire-link_generation.txt CLEAR_LOG=1 WIPE_FIRST=1 ./scripts/run_l1_instrumented.sh
-            COLD_SCENARIO=cold_https CLEAR_LOG=1 WIPE_FIRST=1 ./scripts/run_l1_instrumented.sh
-            COLD_SCENARIO=cold_uriScheme COLD_LINK_URL="branchtest://open?link_click_id=1234567890123456789&l1_scenario=cold_uriScheme&l1_run_id=${{ github.run_id }}-${{ github.run_attempt }}" ./scripts/run_l1_instrumented.sh
-            TEST_CLASS=W1WarmHttpsWireTest OUTPUT_LOG=wire-warm_https_onNewIntent.txt CLEAR_LOG=1 ./scripts/run_l1_instrumented.sh
-            TEST_CLASS=W2WarmUriSchemeWireTest OUTPUT_LOG=wire-warm_uriScheme.txt CLEAR_LOG=1 ./scripts/run_l1_instrumented.sh
-            TEST_CLASS=H1HotAppLinkWireTest OUTPUT_LOG=wire-hot_https_foreground.txt CLEAR_LOG=1 ./scripts/run_l1_instrumented.sh
-            TEST_CLASS=H2HotUriSchemeWireTest OUTPUT_LOG=wire-hot_uriScheme.txt CLEAR_LOG=1 ./scripts/run_l1_instrumented.sh
-            TEST_CLASS=N2NoStickinessWireTest TEST_METHODS="linkThenReturnFromRecents relaunchAfterForceStop" OUTPUT_LOG=wire-no_stickiness.txt CLEAR_LOG=1 ./scripts/run_l1_instrumented.sh
-            TEST_CLASS=N2NoStickinessWireTest TEST_METHODS="linkThenReturnFromRecents relaunchAfterForceStop" L1_ATTRIBUTION_LEVEL=NONE OUTPUT_LOG=wire-no_stickiness_none.txt CLEAR_LOG=1 WIPE_AFTER=1 ./scripts/run_l1_instrumented.sh
+            ./scripts/l1_line.sh TEST_CLASS=N1OrganicOpenWireTest OUTPUT_LOG=wire-organic_open.txt CLEAR_LOG=1 WIPE_FIRST=1 ./scripts/run_l1_instrumented.sh
+            ./scripts/l1_line.sh COLD_SCENARIO=attribution_none L1_ATTRIBUTION_LEVEL=NONE CLEAR_LOG=1 WIPE_FIRST=1 WIPE_AFTER=1 ./scripts/run_l1_instrumented.sh
+            ./scripts/l1_line.sh COLD_SCENARIO=cold_firstInstall COLD_WIPE=1 LINK_LOG=wire-link_generation.txt CLEAR_LOG=1 WIPE_FIRST=1 ./scripts/run_l1_instrumented.sh
+            ./scripts/l1_line.sh COLD_SCENARIO=cold_https CLEAR_LOG=1 WIPE_FIRST=1 ./scripts/run_l1_instrumented.sh
+            ./scripts/l1_line.sh COLD_SCENARIO=cold_uriScheme COLD_LINK_URL="branchtest://open?link_click_id=1234567890123456789&l1_scenario=cold_uriScheme&l1_run_id=${{ github.run_id }}-${{ github.run_attempt }}" ./scripts/run_l1_instrumented.sh
+            ./scripts/l1_line.sh TEST_CLASS=W1WarmHttpsWireTest OUTPUT_LOG=wire-warm_https_onNewIntent.txt CLEAR_LOG=1 ./scripts/run_l1_instrumented.sh
+            ./scripts/l1_line.sh TEST_CLASS=W2WarmUriSchemeWireTest OUTPUT_LOG=wire-warm_uriScheme.txt CLEAR_LOG=1 ./scripts/run_l1_instrumented.sh
+            ./scripts/l1_line.sh TEST_CLASS=H1HotAppLinkWireTest OUTPUT_LOG=wire-hot_https_foreground.txt CLEAR_LOG=1 ./scripts/run_l1_instrumented.sh
+            ./scripts/l1_line.sh TEST_CLASS=H2HotUriSchemeWireTest OUTPUT_LOG=wire-hot_uriScheme.txt CLEAR_LOG=1 ./scripts/run_l1_instrumented.sh
+            ./scripts/l1_line.sh TEST_CLASS=N2NoStickinessWireTest TEST_METHODS="linkThenReturnFromRecents relaunchAfterForceStop" OUTPUT_LOG=wire-no_stickiness.txt CLEAR_LOG=1 ./scripts/run_l1_instrumented.sh
+            ./scripts/l1_line.sh TEST_CLASS=N2NoStickinessWireTest TEST_METHODS="linkThenReturnFromRecents relaunchAfterForceStop" L1_ATTRIBUTION_LEVEL=NONE OUTPUT_LOG=wire-no_stickiness_none.txt CLEAR_LOG=1 WIPE_AFTER=1 ./scripts/run_l1_instrumented.sh
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -128,11 +138,15 @@ jobs:
       # than naming a module: a named list goes stale, silently, the next
       # time a file is split for size -- discover cannot.
       - name: Run L1 Validator Unit Tests
-        run: python -m unittest discover -s scripts -p "test_*.py" -v
+        id: selftests
+        run: |
+          set -o pipefail
+          python -m unittest discover -s scripts -p "test_*.py" -v 2>&1 \
+            | tee "$RUNNER_TEMP/l1-results/gate/validate-wire-logs-validator-tests.log"
 
       # Each capture is judged against its own scenario's contract.
       #
-      # continue-on-error so the summary below still runs on a failure -- the
+      # continue-on-error so the report below still runs on a failure -- the
       # job is failed explicitly at the end.
       - name: Run L1 Validation Script
         id: validate
@@ -140,25 +154,26 @@ jobs:
         run: |
           set -o pipefail
           rc=0
+          validate_log="$RUNNER_TEMP/l1-results/gate/validate-wire-logs-validate.log"
           # check SCENARIO CAPTURE [RUN_ID_FILE]: with a run id file, the scenario's links must
           # carry the run id the run script saved there.
           check () {
-            echo "::group::$1"
+            echo "::group::$1" | tee -a "$validate_log"
             scenario=$1 run_id_file=${3:-}
             set -- "$2" --scenario "$scenario"
             if [ -n "$run_id_file" ]; then
               if [ -s "$run_id_file" ]; then
                 set -- "$@" --run-id "$(cat "$run_id_file")"
               else
-                echo "FAILED: [$scenario] no run id was saved in $run_id_file" | tee -a /tmp/l1-output.txt
+                echo "FAILED: [$scenario] no run id was saved in $run_id_file" | tee -a /tmp/l1-output.txt "$validate_log"
                 rc=1
               fi
             fi
             if ! python scripts/validate_l1_logs.py "$@" 2>&1 \
-                 | sed "s/^FAILED:/FAILED: [$scenario]/" | tee -a /tmp/l1-output.txt; then
+                 | sed "s/^FAILED:/FAILED: [$scenario]/" | tee -a /tmp/l1-output.txt "$validate_log"; then
               rc=1
             fi
-            echo "::endgroup::"
+            echo "::endgroup::" | tee -a "$validate_log"
           }
           check organic_open wire-organic_open.txt
           check attribution_none wire-attribution_none.txt wire-attribution_none.txt.run_id
@@ -174,62 +189,57 @@ jobs:
           check no_stickiness_none wire-no_stickiness_none.txt
           exit $rc
 
-      # What the gate actually asserted, on the PR page rather than buried in
-      # the job log.
-      - name: Write run summary
+      # The run summary is the report. The upload holds the report and the screenshots; the captures and
+      # the validator output stay on the runner (EMT-4364). continue-on-error so the report cannot change
+      # the job's result.
+      - name: Report the results
+        id: report
         if: always()
+        continue-on-error: true
         run: |
+          R="$RUNNER_TEMP/l1-results"
+          job=validate-wire-logs
+          mkdir -p "$R/gate/$job/screenshots" "$RUNNER_TEMP/l1-lines/screenshots"
+          # A step's exit code from its outcome, or nothing when it did not run.
+          code () { case "$1" in success) echo 0 ;; failure) echo 1 ;; esac; }
+          cp wire-* "$R/gate/$job/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/l1-lines/screenshots/"*.png "$R/gate/$job/screenshots/" 2>/dev/null || true
+          touch "$RUNNER_TEMP/l1-lines/lines.tsv"
+          cp "$RUNNER_TEMP/l1-lines/lines.tsv" "$R/gate/$job.lines.tsv" || true
           {
-            echo "### Layer 1: SDK wire validation"
-            echo
-            grep -h -o 'posting to https://[^ ]*' wire-*.txt 2>/dev/null \
-              | sed 's|.*api2.branch.io||' | sort | uniq -c > /tmp/l1-endpoints.txt || true
-            if [ -s /tmp/l1-endpoints.txt ]; then
-              echo "| endpoint | requests |"
-              echo "| --- | ---: |"
-              awk '{printf "| `%s` | %s |\n", $2, $1}' /tmp/l1-endpoints.txt
-            else
-              echo "No wire requests were captured."
-            fi
-            echo
-            echo "Scenario coverage:"
-            echo
-            echo "| scenario group | status |"
-            echo "| --- | --- |"
-            if [ "${{ steps.validate.outcome }}" = "success" ]; then
-              echo "| Cold | cold_firstInstall and cold_https pass; cold_uriScheme wire passes (scheme link not resolved by the server) |"
-              echo "| Negative and guards | organic_open, attribution_none and no_stickiness pass, late_userActivity not implemented |"
-              echo "| Warm | warm_https_onNewIntent and warm_uriScheme pass |"
-            else
-              echo "| Cold | see failures below |"
-              echo "| Negative and guards | see failures below |"
-              echo "| Warm | see failures below |"
-            fi
-            if [ "${{ steps.validate.outcome }}" = "success" ]; then
-              echo "| Hot | hot_https_foreground and hot_uriScheme pass |"
-            else
-              echo "| Hot | see failures below |"
-            fi
-            echo
-            if [ "${{ steps.validate.outcome }}" = "success" ]; then
-              echo "Result: **PASS**"
-            else
-              echo "Result: **FAIL**"
-              echo
-              echo '```'
-              grep '^FAILED:' /tmp/l1-output.txt || echo "(no FAILED lines; see the job log)"
-              echo '```'
-              echo
-              echo "<details><summary>Captured wire log</summary>"
-              echo
-              echo '```'
-              cat wire-*.txt > /tmp/l1-all.txt 2>/dev/null || true
-              if [ -s /tmp/l1-all.txt ]; then head -c 40000 /tmp/l1-all.txt; echo; else echo "(no capture was produced)"; fi
-              echo '```'
-              echo
-              echo "</details>"
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
+            echo "emulator: API 30 google_apis x86_64"
+            echo "validator self-tests: $(code "${{ steps.selftests.outcome }}")"
+            echo "validation: $(code "${{ steps.validate.outcome }}")"
+          } > "$R/gate/$job.txt"
+          {
+            echo "job status: ${{ job.status }}"
+            echo "finished: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } >> "$R/about.txt"
+          python3 scripts/collect_results.py "$R"
+          cat "$R/report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      # "Report the results" is continue-on-error, so when collect_results.py or a command before it exits
+      # non-zero, the run summary is left empty. This says why.
+      - name: Write to the run summary that "Report the results" failed
+        if: always() && steps.report.outcome == 'failure'
+        run: |
+          echo "**No test results report.** The \"Report the results\" step exited non-zero: collect_results.py or a command before it failed. Its log has the error. This does not change the job's result." >> "$GITHUB_STEP_SUMMARY"
+
+      # Skipped only for a pull request from a fork, which still gets the run summary; the logs below
+      # are uploaded only for a pull request from this repo. continue-on-error so a failed upload
+      # cannot fail a job whose report passed.
+      - name: Upload the report
+        if: always() && steps.report.outcome == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: l1-report
+          path: |
+            ${{ runner.temp }}/l1-results/report.html
+            ${{ runner.temp }}/l1-results/report.md
+            ${{ runner.temp }}/l1-results/results.json
+            ${{ runner.temp }}/l1-results/gate/validate-wire-logs/screenshots/
+          if-no-files-found: ignore
 
       # Only upload from PRs originating in this repo. Forked PRs already
       # have GITHUB_TOKEN write restrictions, so the raw log never escapes
@@ -256,6 +266,12 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v5
 
+      # "Report the results" reads this folder, and scripts/l1_line.sh writes into l1-lines.
+      - name: Start the results folder
+        run: |
+          mkdir -p "$RUNNER_TEMP/l1-results/gate" "$RUNNER_TEMP/l1-lines"
+          echo "started: $(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$RUNNER_TEMP/l1-results/about.txt"
+
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -276,12 +292,16 @@ jobs:
             :Branch-SDK-TestPlayStore:assembleDebug \
             -Dorg.gradle.jvmargs="-Xmx8192M -Dkotlin.daemon.jvm.options\\=\"-Xmx8192M\""
 
-      # One line per command: the action runs each line of `script:` in its own `sh -c`. The runner
-      # script keeps going after a failed scenario, so every capture gets validated below.
+      # One line per command: the action runs each line of `script:` in its own `sh -c`, and stops at the
+      # first line that fails. The runner script keeps going after a failed scenario, so every capture gets
+      # validated below. scripts/l1_line.sh runs each line and records its exit code under L1_RESULTS for
+      # the report.
       - name: Run the install-referrer scenarios
         id: scenarios
         continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          L1_RESULTS: ${{ runner.temp }}/l1-lines
         with:
           api-level: 34
           target: default
@@ -290,9 +310,9 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
           disable-animations: true
           script: |
-            adb install -r --force-queryable Branch-SDK-TestPlayStore/build/outputs/apk/debug/Branch-SDK-TestPlayStore-debug.apk
-            adb install -r -t Branch-SDK-TestBed/build/outputs/apk/debug/Branch-SDK-TestBed-debug.apk
-            ./scripts/run_l1_referrer_scenarios.sh
+            ./scripts/l1_line.sh adb install -r --force-queryable Branch-SDK-TestPlayStore/build/outputs/apk/debug/Branch-SDK-TestPlayStore-debug.apk
+            ./scripts/l1_line.sh adb install -r -t Branch-SDK-TestBed/build/outputs/apk/debug/Branch-SDK-TestBed-debug.apk
+            ./scripts/l1_line.sh ./scripts/run_l1_referrer_scenarios.sh
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -300,7 +320,11 @@ jobs:
           python-version: "3.x"
 
       - name: Run L1 Validator Unit Tests
-        run: python -m unittest discover -s scripts -p "test_*.py" -v
+        id: selftests
+        run: |
+          set -o pipefail
+          python -m unittest discover -s scripts -p "test_*.py" -v 2>&1 \
+            | tee "$RUNNER_TEMP/l1-results/gate/validate-referrer-scenarios-validator-tests.log"
 
       # Each capture against its scenario's contract, with the run id and click id it was made with.
       - name: Validate the captures
@@ -309,48 +333,78 @@ jobs:
         run: |
           set -o pipefail
           rc=0
+          validate_log="$RUNNER_TEMP/l1-results/gate/validate-referrer-scenarios-validate.log"
           for scenario in $(./scripts/run_l1_referrer.sh --list); do
             log="wire-$scenario.txt"
             set -- "$log" --scenario "$scenario" --run-id "$(cat "$log.run_id" 2> /dev/null)"
             click_id=$(cat "$log.click_id" 2> /dev/null || true)
             if [ -n "$click_id" ]; then set -- "$@" --click-id "$click_id"; fi
-            echo "::group::$scenario"
+            echo "::group::$scenario" | tee -a "$validate_log"
             if python scripts/validate_l1_logs.py "$@" 2>&1 \
-                 | sed "s/^FAILED:/FAILED: [$scenario]/" | tee -a /tmp/l1-referrer-output.txt; then
+                 | sed "s/^FAILED:/FAILED: [$scenario]/" | tee -a /tmp/l1-referrer-output.txt "$validate_log"; then
               echo "$scenario pass" >> /tmp/l1-referrer-results.txt
             else
               echo "$scenario fail" >> /tmp/l1-referrer-results.txt
               rc=1
             fi
-            echo "::endgroup::"
+            echo "::endgroup::" | tee -a "$validate_log"
           done
           exit $rc
 
-      - name: Write run summary
+      # The run summary is the report. The upload holds the report; the captures and the validator output
+      # stay on the runner (EMT-4364). continue-on-error so the report cannot change the job's result.
+      - name: Report the results
+        id: report
         if: always()
+        continue-on-error: true
         run: |
+          R="$RUNNER_TEMP/l1-results"
+          job=validate-referrer-scenarios
+          mkdir -p "$R/gate/$job" "$R/gate/tmp" "$RUNNER_TEMP/l1-lines"
+          # A step's exit code from its outcome, or nothing when it did not run.
+          code () { case "$1" in success) echo 0 ;; failure) echo 1 ;; esac; }
+          cp wire-* "$R/gate/$job/" 2>/dev/null || true
+          cp /tmp/l1-referrer-results.txt "$R/gate/tmp/" 2>/dev/null || true
+          touch "$RUNNER_TEMP/l1-lines/lines.tsv"
+          cp "$RUNNER_TEMP/l1-lines/lines.tsv" "$R/gate/$job.lines.tsv" || true
+          ./scripts/run_l1_referrer.sh --list > "$R/gate/$job.scenarios.txt" || true
           {
-            echo "### Layer 1: install-referrer scenarios at attribution level NONE"
+            echo "emulator: API 34 default x86_64"
+            echo "validator self-tests: $(code "${{ steps.selftests.outcome }}")"
+            echo "validation: $(code "${{ steps.validate.outcome }}")"
+          } > "$R/gate/$job.txt"
+          {
+            echo "job status: ${{ job.status }}"
+            echo "finished: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } >> "$R/about.txt"
+          python3 scripts/collect_results.py "$R"
+          {
+            cat "$R/report.md"
             echo
-            echo "| scenario | result |"
-            echo "| --- | --- |"
-            for scenario in $(./scripts/run_l1_referrer.sh --list); do
-              result=$(grep "^$scenario " /tmp/l1-referrer-results.txt 2> /dev/null | cut -d' ' -f2)
-              echo "| \`$scenario\` | ${result:-not validated} |"
-            done
-            echo
-            if [ "${{ steps.scenarios.outcome }}" != "success" ]; then
-              echo "Running the scenarios failed: see the job log."
-              echo
-            fi
-            if [ "${{ steps.validate.outcome }}" != "success" ]; then
-              echo '```'
-              grep '^FAILED:' /tmp/l1-referrer-output.txt 2> /dev/null || echo "(no FAILED lines; see the job log)"
-              echo '```'
-              echo
-            fi
             echo "Not checked here: the ad id. This emulator has no Google Play services, so the SDK never has one."
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # "Report the results" is continue-on-error, so when collect_results.py or a command before it exits
+      # non-zero, the run summary is left empty. This says why.
+      - name: Write to the run summary that "Report the results" failed
+        if: always() && steps.report.outcome == 'failure'
+        run: |
+          echo "**No test results report.** The \"Report the results\" step exited non-zero: collect_results.py or a command before it failed. Its log has the error. This does not change the job's result." >> "$GITHUB_STEP_SUMMARY"
+
+      # Skipped only for a pull request from a fork, which still gets the run summary; the logs below
+      # are uploaded only for a pull request from this repo. continue-on-error so a failed upload
+      # cannot fail a job whose report passed.
+      - name: Upload the report
+        if: always() && steps.report.outcome == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: l1-referrer-report
+          path: |
+            ${{ runner.temp }}/l1-results/report.html
+            ${{ runner.temp }}/l1-results/report.md
+            ${{ runner.temp }}/l1-results/results.json
+          if-no-files-found: ignore
 
       # Only from PRs in this repo, as in validate-wire-logs.
       - name: Upload Logs on Failure

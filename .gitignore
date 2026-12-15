@@ -33,5 +33,6 @@ Branch-SDK-TestBed/gradle/wrapper/gradle-wrapper.properties
 *.hprof
 failure_logs.txt
 success_logs.txt
+__pycache__/
 mobileboost.config.json
 .claude/
