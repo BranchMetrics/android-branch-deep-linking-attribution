@@ -16,6 +16,10 @@ internal class RequestDeepLink(
     // Set under Branch's heldOpenLock_ by a background: its open is sent when it responds, without sendOpen.
     @JvmField @Volatile var sendOpenWhenAnswered = false
 
+    // The process backgrounds counted when requestDeepLinkData was called (Branch.visit_), set under Branch's
+    // heldOpenLock_. Its open folds only into a held open of the same visit.
+    @JvmField @Volatile var visit = 0
+
     // The launch link when requestDeepLinkData was called. Sent instead of the saved one, which a later
     // call or consent off can change before this request is sent.
     @Volatile private var launchLink: JSONObject? = null

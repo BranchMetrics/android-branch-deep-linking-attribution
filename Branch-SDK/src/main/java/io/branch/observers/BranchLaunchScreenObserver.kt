@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Bundle
 import java.lang.ref.WeakReference
 import java.util.Collections
+import java.util.WeakHashMap
 
 /**
  * Tells a launch call made by a screen Android rebuilt, after a configuration change or after it ended
@@ -22,6 +23,13 @@ internal class BranchLaunchScreenObserver : Application.ActivityLifecycleCallbac
     // call from onResume is still the rebuilt screen's own.
     private var rebuilt: WeakReference<Activity>? = null
     private var rebuiltIntent: Intent? = null
+
+    // The intents of rebuilt screens whose first call was taken, by identity: Android's copy of the intent
+    // has no BranchLinkUsed, so the screen's later calls would read its link again.
+    private val takenIntents: MutableSet<Intent> = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap()))
+
+    /** True for the intent of a rebuilt screen whose first call was taken: a later call on it reads no new link. */
+    fun isTakenRebuildIntent(intent: Intent?): Boolean = intent != null && takenIntents.contains(intent)
 
     /** Records the link a launch call read, as passed and as the screen's intent now holds it. */
     fun linkRead(uri: Uri?, activity: Activity?) {
@@ -39,6 +47,7 @@ internal class BranchLaunchScreenObserver : Application.ActivityLifecycleCallbac
             return false
         }
         if (uri == null || rebuiltIntent?.data != uri) return false
+        rebuiltIntent?.let { takenIntents.add(it) }
         clearRebuilt()
         return true
     }

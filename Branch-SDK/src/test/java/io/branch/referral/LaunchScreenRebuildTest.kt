@@ -122,6 +122,26 @@ class LaunchScreenRebuildTest : BranchTestBase() {
     }
 
     @Test
+    fun activityCall_afterAndroidEndedTheApp_theRebuiltScreensNextCallSendsNoLink() {
+        val first = screen(linkIntent(LINK_A)).create().start()
+        Branch.getInstance().requestDeepLinkData(first.get()) { _, _ -> }
+        awaitOpens(1)
+        val saved = backgroundAndSave(first)
+
+        // The rebuilt screen calls from onStart, and again when the user comes back to it from another screen.
+        val rebuilt = screen(linkIntent(LINK_A)).create(saved).start()
+        Branch.getInstance().requestDeepLinkData(rebuilt.get()) { _, _ -> }
+        awaitOpens(2)
+        rebuilt.resume().pause().stop().restart().start()
+        Branch.getInstance().requestDeepLinkData(rebuilt.get()) { _, _ -> }
+        awaitOpens(3)
+
+        assertCredited(0, Defines.Jsonkey.AndroidAppLinkURL.key)
+        assertNotCredited(1)
+        assertNotCredited(2)
+    }
+
+    @Test
     fun uriCall_afterAConfigurationChange_sendsNoLink() {
         val intent = linkIntent(LINK_A)
         val first = screen(intent).create()
@@ -479,7 +499,7 @@ class LaunchScreenRebuildTest : BranchTestBase() {
         val first = screen(linkIntent(LINK_A)).create()
         Branch.getInstance().requestDeepLinkData(first.get()) { _, _ -> }
         awaitDeepLinks(1)
-        settle(300)
+        awaitDeepLinksAnswered()
 
         // Home, then back from recents: the screen calls again on the intent it already read.
         setProcessState(Lifecycle.State.RESUMED)
@@ -491,9 +511,84 @@ class LaunchScreenRebuildTest : BranchTestBase() {
         Branch.getInstance().setConsumerProtectionAttributionLevel(Defines.BranchAttributionLevel.FULL)
         awaitOpens(1)
 
-        assertFalse("the return's open credits the earlier link: ${remote.opens[0]}", remote.opens[0].has(LINK_DATA))
-        assertFalse("the return's open carries the earlier link: ${remote.opens[0]}",
-            remote.opens[0].has(Defines.Jsonkey.AndroidAppLinkURL.key))
+        assertTheReturnsOpenIsSent()
+    }
+
+    @Test
+    fun attributionOff_firstDeepLinkAnsweredInTheBackground_optInSendsTheReturnsOpen() {
+        PrefHelper.getInstance(context).randomizedBundleToken = "rbt"
+        Branch.getInstance().setConsumerProtectionAttributionLevel(Defines.BranchAttributionLevel.NONE)
+        val first = screen(linkIntent(LINK_A)).create()
+        remote.holdFirstDeepLink = true
+        Branch.getInstance().requestDeepLinkData(first.get()) { _, _ -> }
+        awaitDeepLinks(1)
+
+        // Home while the /v3/deeplink is on a slow network; its response arrives in the background.
+        setProcessState(Lifecycle.State.RESUMED)
+        setProcessState(Lifecycle.State.CREATED)
+        settle(300)
+        remote.firstDeepLinkReleased.countDown()
+        awaitDeepLinksAnswered()
+        setProcessState(Lifecycle.State.RESUMED)
+        Branch.getInstance().requestDeepLinkData(first.get()) { _, _ -> }
+        settle(300)
+        Branch.getInstance().setConsumerProtectionAttributionLevel(Defines.BranchAttributionLevel.FULL)
+        awaitOpens(1)
+
+        assertTheReturnsOpenIsSent()
+    }
+
+    @Test
+    fun attributionOff_rotationThenHomeBeforeEitherResponse_optInCreditsTheLinkOnce() {
+        PrefHelper.getInstance(context).randomizedBundleToken = "rbt"
+        Branch.getInstance().setConsumerProtectionAttributionLevel(Defines.BranchAttributionLevel.NONE)
+        val intent = linkIntent(LINK_A)
+        val first = screen(intent).create()
+        remote.holdFirstDeepLink = true
+        Branch.getInstance().requestDeepLinkData(first.get()) { _, _ -> }
+        awaitDeepLinks(1)
+
+        // The user turns the phone and presses Home while the /v3/deeplink is on a slow network. Both
+        // responses arrive in the background, and the two calls are still one visit.
+        val rotated = screen(intent).create(Bundle().also { first.saveInstanceState(it) })
+        Branch.getInstance().requestDeepLinkData(rotated.get()) { _, _ -> }
+        setProcessState(Lifecycle.State.RESUMED)
+        setProcessState(Lifecycle.State.CREATED)
+        settle(300)
+        remote.firstDeepLinkReleased.countDown()
+        awaitDeepLinks(2)
+        awaitDeepLinksAnswered()
+
+        // Back from recents, with no call: this app calls only from onCreate. Then the user opts in.
+        setProcessState(Lifecycle.State.RESUMED)
+        Branch.getInstance().setConsumerProtectionAttributionLevel(Defines.BranchAttributionLevel.FULL)
+        awaitOpens(1)
+
+        assertCreditedOnce(LINK_A)
+    }
+
+    @Test
+    fun attributionOff_returnFromRecentsBeforeTheFirstDeepLinkReturns_optInSendsTheReturnsOpen() {
+        PrefHelper.getInstance(context).randomizedBundleToken = "rbt"
+        Branch.getInstance().setConsumerProtectionAttributionLevel(Defines.BranchAttributionLevel.NONE)
+        val first = screen(linkIntent(LINK_A)).create()
+        remote.holdFirstDeepLink = true
+        Branch.getInstance().requestDeepLinkData(first.get()) { _, _ -> }
+        awaitDeepLinks(1)
+
+        // Home and back from recents while the /v3/deeplink is still on a slow network.
+        setProcessState(Lifecycle.State.RESUMED)
+        setProcessState(Lifecycle.State.CREATED)
+        settle(300)
+        setProcessState(Lifecycle.State.RESUMED)
+        Branch.getInstance().requestDeepLinkData(first.get()) { _, _ -> }
+        remote.firstDeepLinkReleased.countDown()
+        awaitDeepLinks(2)
+        awaitDeepLinksAnswered()
+        Branch.getInstance().setConsumerProtectionAttributionLevel(Defines.BranchAttributionLevel.FULL)
+        awaitOpens(1)
+
+        assertTheReturnsOpenIsSent()
     }
 
     @Test
@@ -556,6 +651,13 @@ class LaunchScreenRebuildTest : BranchTestBase() {
         assertTrue("getLatestReferringParams() reports the link: $latest", latest.optBoolean(CLICKED))
     }
 
+    /** The one open sent at opt-in is the return from recents', not the earlier visit's, as on 6.0.0-beta.5. */
+    private fun assertTheReturnsOpenIsSent() {
+        assertFalse("the return's open credits the earlier link: ${remote.opens[0]}", remote.opens[0].has(LINK_DATA))
+        assertFalse("the return's open carries the earlier link: ${remote.opens[0]}",
+            remote.opens[0].has(Defines.Jsonkey.AndroidAppLinkURL.key))
+    }
+
     private fun assertCreditedOnce(link: String) {
         val credited = remote.opens.filter { it.has(LINK_DATA) }
         assertEquals("one open credits a link: ${remote.opens}", 1, credited.size)
@@ -598,6 +700,16 @@ class LaunchScreenRebuildTest : BranchTestBase() {
             Thread.sleep(10)
         }
         assertEquals(count, remote.deepLinks.size)
+    }
+
+    /** Until every /v3/deeplink queued or sent has its response handled, and its open sent, kept or held. */
+    private fun awaitDeepLinksAnswered() {
+        val deadline = System.currentTimeMillis() + 10_000
+        while (Branch.getInstance().requestQueue_.containsDeepLink() && System.currentTimeMillis() < deadline) {
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertFalse("a /v3/deeplink is still waiting", Branch.getInstance().requestQueue_.containsDeepLink())
     }
 
     private fun awaitQueueSize(count: Int) {

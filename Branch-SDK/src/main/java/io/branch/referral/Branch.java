@@ -286,6 +286,8 @@ public class Branch {
     private final Object heldOpenLock_ = new Object();
     private final ArrayDeque<KeptOpen> keptOpens_ = new ArrayDeque<>();
     private final List<BranchReferralInitListener> openWaiters_ = new ArrayList<>();
+    // Under heldOpenLock_: the process backgrounds so far. A call's visit is this count when it was made.
+    private int visit_;
     // Set when a background could not clear the saved launch link because a launch request was still in the queue.
     volatile boolean launchLinkClearOwed_;
     // Set by BranchConfiguration.setAutomaticOpenEvents.
@@ -747,8 +749,10 @@ public class Branch {
     }
     
     private boolean isIntentParamsAlreadyConsumed(Activity activity) {
+        // Or the intent of a screen Android rebuilt, whose first call took it as read.
         boolean result = activity != null && activity.getIntent() != null &&
-                activity.getIntent().getBooleanExtra(Defines.IntentKeys.BranchLinkUsed.getKey(), false);
+                (activity.getIntent().getBooleanExtra(Defines.IntentKeys.BranchLinkUsed.getKey(), false)
+                        || (launchScreenObserver_ != null && launchScreenObserver_.isTakenRebuildIntent(activity.getIntent())));
         BranchLogger.v("isIntentParamsAlreadyConsumed " + result);
         return result;
     }
@@ -1785,8 +1789,8 @@ public class Branch {
         @Nullable BranchReferralInitListener callback;
         // An earlier call's open credits its launch, so it sends no link_data.
         boolean sendsNoLink;
-        // Kept before the process last went to the background, so a call made after it can't leave its link to this one.
-        boolean earlierVisit;
+        // The visit of its call (RequestDeepLink.visit): a call in a later visit doesn't leave its link to it or fold into it.
+        int visit;
 
         KeptOpen(@Nullable JSONObject response, @Nullable JSONObject launchLink, boolean readsNeeded) {
             this.response = response;
@@ -1890,14 +1894,13 @@ public class Branch {
     }
 
     /**
-     * Marks the kept opens as an earlier visit's and, with setAutomaticOpenEvents(false), sends the opens the
-     * app hasn't sent. Called at a process background.
+     * Ends the visit and, with setAutomaticOpenEvents(false), sends the opens the app hasn't sent. Called at a
+     * process background.
      */
     void sendOpenAtBackground() {
+        int endedVisit;
         synchronized (heldOpenLock_) {
-            for (KeptOpen open : keptOpens_) {
-                open.earlierVisit = true;
-            }
+            endedVisit = visit_++;
         }
         if (automaticOpenEvents_) {
             return;
@@ -1916,7 +1919,7 @@ public class Branch {
             for (int i = openWaiters_.size() - waiting.size(); i > 0; i--) {
                 KeptOpen open = new KeptOpen(null, new JSONObject(), true);
                 open.owed = true;
-                open.earlierVisit = true;
+                open.visit = endedVisit;
                 open.callback = openWaiters_.remove(0);
                 keptOpens_.add(open);
             }
@@ -1956,11 +1959,13 @@ public class Branch {
             boolean off = isAttributionOff();
             open = new KeptOpen(response, request.launchLinkForOpen(), off);
             open.sendsNoLink = request.getSendsNoLink();
+            open.visit = request.visit;
             if (off) {
                 // A call that sends no link leaves the held open, which is the earlier call's and credits the
-                // launch, and only adds its own sendOpen to it.
+                // launch, and only adds its own sendOpen to it. A held open from an earlier visit is replaced
+                // instead, as below.
                 KeptOpen held = keptOpens_.peekLast();
-                if (open.sendsNoLink && held != null) {
+                if (open.sendsNoLink && held != null && held.visit == open.visit) {
                     held.owed |= request.sendOpenWhenAnswered;
                     if (!openWaiters_.isEmpty()) {
                         held.callback = bothCallbacks(held.callback, openWaiters_.remove(0));
@@ -2255,8 +2260,11 @@ public class Branch {
         requestLaunchDeepLinkData(intent == null ? null : intent.getData(), activity, callback);
     }
 
-    /** Saves the launch link and, with an Activity, its intent's context, and keeps them on request. */
+    /** Saves the launch link and, with an Activity, its intent's context, and keeps them and the call's visit on request. */
     void readLaunchLink(@Nullable Uri uri, @Nullable Activity activity, @NonNull RequestDeepLink request) {
+        synchronized (heldOpenLock_) {
+            request.visit = visit_;
+        }
         // Not while an earlier launch's request still waits to send: on a first install it reads the
         // install referrer's link_identifier from prefs at send time.
         if (launchLinkClearOwed_ && (requestQueue_ == null || !requestQueue_.containsDeepLinkOrOpen())) {
@@ -2294,14 +2302,16 @@ public class Branch {
 
     // Whether an earlier call's request, which sends the saved launch link, is queued or executing, or its
     // open is kept for sendOpen or held while attribution is off. Also while attribution is off: the level
-    // can change before either response, and the held open then stays the earlier call's.
+    // can change before either response, and the held open then stays the earlier call's. A request from an
+    // earlier visit counts while it waits, because the saved link it sends isn't cleared until it finishes
+    // (launchLinkClearOwed_); its open doesn't, once it is kept.
     private boolean earlierCallSendsLaunchLink() {
         synchronized (heldOpenLock_) {
             if (requestQueue_ != null && requestQueue_.containsDeepLinkOrOpen()) {
                 return true;
             }
             for (KeptOpen open : keptOpens_) {
-                if (!open.earlierVisit) {
+                if (open.visit == visit_) {
                     return true;
                 }
             }
