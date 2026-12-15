@@ -81,9 +81,12 @@ public class CustomVendorIdTests extends BranchTest {
 
     @Test
     public void testStoredValueKeptOnUpgrade() throws Exception {
-        // An app upgrading from 5.21.x or earlier starts with the value that version stored.
+        // An app upgrading from 5.21.x or earlier starts with the value that version stored, under the same Branch key.
         SharedPreferences prefs = getTestContext().getSharedPreferences("branch_referral_shared_pref", Context.MODE_PRIVATE);
-        prefs.edit().putString(PrefHelper.KEY_ANON_ID, STORED_UUID).commit();
+        prefs.edit()
+                .putString("bnc_branch_key", TEST_KEY)
+                .putString(PrefHelper.KEY_ANON_ID, STORED_UUID)
+                .commit();
 
         init();
         Assert.assertEquals(STORED_UUID, prefs.getString(PrefHelper.KEY_ANON_ID, null));
