@@ -303,6 +303,7 @@ abstract class ServerRequestInitSession extends ServerRequest {
             post.remove(Defines.Jsonkey.ReferrerGclid.getKey());
             post.remove(Defines.Jsonkey.Identity.getKey());
             post.remove(Defines.Jsonkey.AnonID.getKey());
+            post.remove(Defines.Jsonkey.CustomVendorId.getKey());
             try {
                 post.put(Defines.Jsonkey.TrackingDisabled.getKey(), true);
             } catch (JSONException e) {

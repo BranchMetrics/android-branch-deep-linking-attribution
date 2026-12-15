@@ -201,10 +201,6 @@ public class PrefHelper {
     private PrefHelper(Context context) {
         this.appSharedPrefs_ = context.getSharedPreferences(SHARED_PREF_FILE, Context.MODE_PRIVATE);
         this.prefsEditor_ = this.appSharedPrefs_.edit();
-        // The SDK no longer generates its own anonymous ID; delete the one older versions stored.
-        if (appSharedPrefs_.contains(KEY_ANON_ID)) {
-            prefsEditor_.remove(KEY_ANON_ID).apply();
-        }
     }
     
     /**
@@ -606,24 +602,18 @@ public class PrefHelper {
     }
 
     /**
-     * No-op. The anonymous ID is read from the Meta SDK and cannot be set.
-     * @param uuid Ignored.
-     * @deprecated The anonymous ID is read from the Meta SDK.
+     * Sets the randomly generated UUID sent as custom_vendor_id.
+     * @param uuid The UUID to store.
      */
-    @Deprecated
     public void setAnonID(String uuid){
-        BranchLogger.w("setAnonID is deprecated and has no effect. The anonymous ID is read from the Meta SDK.");
+        setString(KEY_ANON_ID, uuid);
     }
 
     /**
-     * Returns the Meta SDK anonymous ID, or {@link #NO_STRING_VALUE} if it is unavailable.
-     * @deprecated The anonymous ID is read from the Meta SDK.
+     * Returns the randomly generated UUID sent as custom_vendor_id.
      */
-    @Deprecated
     public String getAnonID() {
-        DeviceInfo deviceInfo = DeviceInfo.getInstance();
-        String anonID = deviceInfo != null ? deviceInfo.fbSdkAnonId() : null;
-        return anonID != null ? anonID : NO_STRING_VALUE;
+        return getString(KEY_ANON_ID);
     }
     
     /**

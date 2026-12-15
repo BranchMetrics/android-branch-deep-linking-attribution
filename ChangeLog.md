@@ -1,4 +1,7 @@
 # Branch Android SDK change log
+- v5.22.2
+  - Restore the Branch-generated anonymous ID and send it as `custom_vendor_id` on v1 requests and in v2 `user_data`. `anon_id` is still the Meta SDK anonymous ID. 5.22.0 and 5.22.1 deleted the stored value, so devices that ran those versions get a new one. `PrefHelper.setAnonID` and `PrefHelper.getAnonID` again set and return this ID and are no longer deprecated.
+
 - v5.22.1
   - Fix for possible exception when processing the intent.
 
