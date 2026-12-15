@@ -107,6 +107,19 @@ public abstract class ServerRequestInitSession extends ServerRequest {
     }
 
     /**
+     * Moves an Initializing session to Failed; any other state is left unchanged.
+     */
+    protected void onInitSessionFailed(BranchError error) {
+        Branch branch = Branch.getInstance();
+        if (branch == null || !(branch.getCurrentSessionState() instanceof BranchSessionState.Initializing)) {
+            BranchLogger.v("Init request failed, session state unchanged: " + error.getMessage());
+            return;
+        }
+        branch.setInitState(new BranchSessionState.Failed(error));
+        BranchLogger.v("Session initialization failed, state set to Failed: " + error.getMessage());
+    }
+
+    /**
      * Update link referrer params.
      * For link clicked installs, link click id is updated via the Google Play Referrer lib.
      *

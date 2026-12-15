@@ -182,6 +182,7 @@ class BranchSessionStateManager {
             }
             is BranchSessionState.Failed -> {
                 to is BranchSessionState.Initializing || // Allow retry
+                to is BranchSessionState.Initialized ||
                 to is BranchSessionState.Resetting
             }
             is BranchSessionState.Resetting -> {

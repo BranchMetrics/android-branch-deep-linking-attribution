@@ -177,6 +177,9 @@ internal class RequestDeepLink(
         val serverErrorMessage = "Request DeepLink failed with HTTP code: $statusCode. Server says: $causeMsg"
         BranchLogger.e(serverErrorMessage)
 
+        val error = BranchError("Trouble initializing Branch. $this failed. $causeMsg", statusCode)
+        onInitSessionFailed(error)
+
         // A failed /v3/deeplink's open has no link_data.
         if (!responseHandled) {
             Branch.getInstance().sendOpenAfterDeepLink(this, null)
@@ -189,10 +192,7 @@ internal class RequestDeepLink(
             } catch (ex: Exception) {
                 BranchLogger.w("Caught JSONException ${ex.message}")
             }
-            callback_!!.onInitFinished(
-                obj,
-                BranchError("Trouble initializing Branch. $this failed. $causeMsg", statusCode)
-            )
+            callback_!!.onInitFinished(obj, error)
         }
     }
 

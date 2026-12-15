@@ -78,6 +78,13 @@ class BranchRequestQueueAdapter private constructor(context: Context) {
             return
         }
         
+        // Init requests move the session to Initializing; nothing else does.
+        val sessionState = Branch.getInstance().currentSessionState
+        if (request is ServerRequestInitSession && (sessionState is BranchSessionState.Uninitialized || sessionState is BranchSessionState.Failed)) {
+            BranchLogger.v("Driving session state to Initializing for init request: ${request::class.simpleName}")
+            Branch.getInstance().setInitState(BranchSessionState.Initializing)
+        }
+
         // Enhanced session validation with fallback to legacy system
         val needsSession = requestNeedsSession(request)
         if (needsSession) {
