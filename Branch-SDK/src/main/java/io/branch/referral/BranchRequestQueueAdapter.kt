@@ -2,6 +2,7 @@ package io.branch.referral
 
 import android.content.Context
 import kotlinx.coroutines.*
+import org.json.JSONObject
 import java.lang.ref.WeakReference
 
 /**
@@ -209,6 +210,10 @@ class BranchRequestQueueAdapter private constructor(context: Context) {
     }
     /** Removes a cancelled call's request that wasn't sent, handing its launch link to a later call that left the link to it. */
     fun removeCancelled(request: ServerRequest): Boolean = newQueue.removeCancelled(request)
+
+    /** Gives a failed request's launch link to the next call's request when that one left the link to it. */
+    fun handOnLaunchLink(request: ServerRequest, link: JSONObject, referrerClickId: String?): Boolean =
+        newQueue.handOnLaunchLink(request, link, referrerClickId)
 
     fun insertRequestAtFront(request: ServerRequest) {
         BranchLogger.v("BranchRequestQueueAdapter.insertRequestAtFront called for: ${request::class.simpleName}")

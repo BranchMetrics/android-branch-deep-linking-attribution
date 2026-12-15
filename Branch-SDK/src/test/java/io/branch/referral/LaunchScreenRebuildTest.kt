@@ -45,6 +45,10 @@ class LaunchScreenRebuildTest : BranchTestBase() {
         // Holds the first /v3/deeplink's response, as a slow network does, until released.
         @Volatile var holdFirstDeepLink = false
         val firstDeepLinkReleased = CountDownLatch(1)
+        @Volatile var failFirstDeepLink = false
+        // Holds the first /v3/events/open's response until released.
+        @Volatile var holdFirstOpen = false
+        val firstOpenReleased = CountDownLatch(1)
         @Volatile var failFirstOpen = false
         // Matches every /v3/deeplink, also one that sends no link, as a deferred deep link match on an install does.
         @Volatile var matchEveryDeepLink = false
@@ -56,10 +60,15 @@ class LaunchScreenRebuildTest : BranchTestBase() {
                 val body = JSONObject(payload.toString())
                 deepLinks.add(body)
                 if (holdFirstDeepLink && deepLinks.size == 1) firstDeepLinkReleased.await(10, TimeUnit.SECONDS)
-                BranchResponse(if (matchEveryDeepLink || LINK_FIELDS.any { body.has(it) }) CLICKED_BODY else ORGANIC_BODY, 200)
+                when {
+                    failFirstDeepLink && deepLinks.size == 1 -> BranchResponse("{}", 500)
+                    matchEveryDeepLink || LINK_FIELDS.any { body.has(it) } -> BranchResponse(CLICKED_BODY, 200)
+                    else -> BranchResponse(ORGANIC_BODY, 200)
+                }
             }
             url.orEmpty().endsWith("v3/events/open") -> {
                 opens.add(JSONObject(payload.toString()))
+                if (holdFirstOpen && opens.size == 1) firstOpenReleased.await(10, TimeUnit.SECONDS)
                 if (failFirstOpen && opens.size == 1) BranchResponse("{}", 500) else BranchResponse(OPEN_RESPONSE, 200)
             }
             else -> BranchResponse("{}", 200)
@@ -137,6 +146,26 @@ class LaunchScreenRebuildTest : BranchTestBase() {
         awaitOpens(3)
 
         assertCredited(0, Defines.Jsonkey.AndroidAppLinkURL.key)
+        assertNotCredited(1)
+        assertNotCredited(2)
+    }
+
+    @Test
+    fun activityCall_clickIdLink_afterAndroidEndedTheApp_theRebuiltScreensNextCallSendsNoLink() {
+        val first = screen(linkIntent(SCHEME_LINK)).create().start()
+        Branch.getInstance().requestDeepLinkData(first.get()) { _, _ -> }
+        awaitOpens(1)
+        val saved = backgroundAndSave(first)
+
+        // Android's copy of the intent still has the click id, which the first call stripped from the original.
+        val rebuilt = screen(linkIntent(SCHEME_LINK)).create(saved).start()
+        Branch.getInstance().requestDeepLinkData(rebuilt.get()) { _, _ -> }
+        awaitOpens(2)
+        rebuilt.resume().pause().stop().restart().start()
+        Branch.getInstance().requestDeepLinkData(rebuilt.get()) { _, _ -> }
+        awaitOpens(3)
+
+        assertCredited(0, Defines.Jsonkey.LinkIdentifier.key)
         assertNotCredited(1)
         assertNotCredited(2)
     }
@@ -275,6 +304,155 @@ class LaunchScreenRebuildTest : BranchTestBase() {
         assertNotCredited(1)
         assertRoutesToTheLink(firstParams.get())
         assertRoutesToTheLink(secondParams.get())
+    }
+
+    @Test
+    fun uriCall_calledTwiceForOneLaunch_creditsTheLinkOnceAndRoutesBothCalls() {
+        val intent = linkIntent(LINK_A)
+        screen(intent).create()
+        remote.holdFirstDeepLink = true
+        val firstParams = AtomicReference<JSONObject?>()
+        Branch.getInstance().requestDeepLinkData(intent.data) { params, _ -> firstParams.set(params) }
+        awaitDeepLinks(1)
+
+        // The app calls again for the same launch, as from both onStart and onNewIntent.
+        val secondParams = AtomicReference<JSONObject?>()
+        Branch.getInstance().requestDeepLinkData(intent.data) { params, _ -> secondParams.set(params) }
+        remote.firstDeepLinkReleased.countDown()
+        awaitOpens(2)
+
+        assertCreditedOnce(LINK_A)
+        assertNotCredited(1)
+        assertRoutesToTheLink(firstParams.get())
+        assertRoutesToTheLink(secondParams.get())
+    }
+
+    @Test
+    fun installFromALink_openedFromTheIcon_twoCallsForOneLaunch_creditTheInstallsLinkOnce() {
+        val referrerRead = CountDownLatch(1)
+        useInstallReferrer(REFERRER_CLICK_ID, referrerRead)
+        val launcher = screen(launcherIntent()).create()
+        Branch.getInstance().requestDeepLinkData(launcher.get()) { _, _ -> }
+        // The app calls again for the same launch, as from both onCreate and onStart.
+        Branch.getInstance().requestDeepLinkData(launcher.get()) { _, _ -> }
+        referrerRead.countDown()
+        awaitOpens(2)
+
+        assertInstallsLinkCreditedOnce()
+    }
+
+    @Test
+    fun installFromALink_openedFromTheIcon_rotationBeforeTheFirstResponse_creditsTheInstallsLinkOnce() {
+        val referrerRead = CountDownLatch(1)
+        useInstallReferrer(REFERRER_CLICK_ID, referrerRead)
+        val intent = launcherIntent()
+        val first = screen(intent).create()
+        Branch.getInstance().requestDeepLinkData(first.get()) { _, _ -> }
+        val rotated = screen(intent).create(Bundle().also { first.saveInstanceState(it) })
+        Branch.getInstance().requestDeepLinkData(rotated.get()) { _, _ -> }
+        referrerRead.countDown()
+        awaitOpens(2)
+
+        assertInstallsLinkCreditedOnce()
+    }
+
+    @Test
+    fun installFromALink_openedFromTheIcon_splashThenMainScreenBothCall_creditsTheInstallsLinkOnce() {
+        val referrerRead = CountDownLatch(1)
+        useInstallReferrer(REFERRER_CLICK_ID, referrerRead)
+        val splash = screen(launcherIntent()).create()
+        Branch.getInstance().requestDeepLinkData(splash.get()) { _, _ -> }
+        // The splash screen forwards its intent to the main screen, which calls too.
+        val main = screen(Intent(splash.get().intent)).create()
+        Branch.getInstance().requestDeepLinkData(main.get()) { _, _ -> }
+        referrerRead.countDown()
+        awaitOpens(2)
+
+        assertInstallsLinkCreditedOnce()
+    }
+
+    @Test
+    fun activityCall_calledTwiceForOneLaunch_andTheFirstDeepLinkFails_theSecondCreditsAndRoutesTheLink() {
+        // Not an install, whose open would carry the install's link.
+        PrefHelper.getInstance(context).randomizedBundleToken = "rbt"
+        remote.failFirstDeepLink = true
+        remote.holdFirstDeepLink = true
+        val screen = screen(linkIntent(LINK_A)).create()
+        Branch.getInstance().requestDeepLinkData(screen.get()) { _, _ -> }
+        awaitDeepLinks(1)
+        val secondParams = AtomicReference<JSONObject?>()
+        Branch.getInstance().requestDeepLinkData(screen.get()) { params, _ -> secondParams.set(params) }
+        remote.firstDeepLinkReleased.countDown()
+        awaitOpens(2)
+
+        assertEquals(LINK_A, remote.deepLinks[1].optString(Defines.Jsonkey.AndroidAppLinkURL.key))
+        assertCreditedOnce(LINK_A)
+        assertFalse("the failed call's open carries the link: ${remote.opens[0]}",
+            remote.opens[0].has(Defines.Jsonkey.AndroidAppLinkURL.key))
+        assertRoutesToTheLink(secondParams.get())
+    }
+
+    @Test
+    fun rotationWhileTheFirstOpenIsOnTheNetwork_andItFails_theRotatedScreensCallCreditsTheLink() {
+        remote.holdFirstOpen = true
+        remote.failFirstOpen = true
+        val intent = linkIntent(LINK_A)
+        val first = screen(intent).create()
+        Branch.getInstance().requestDeepLinkData(first.get()) { _, _ -> }
+        awaitOpensSent(1)
+
+        // The user turns the phone while the first /v3/events/open is on the network, and that open fails.
+        val rotated = screen(intent).create(Bundle().also { first.saveInstanceState(it) })
+        Branch.getInstance().requestDeepLinkData(rotated.get()) { _, _ -> }
+        remote.firstOpenReleased.countDown()
+        awaitOpens(2)
+
+        assertEquals(LINK_A, remote.deepLinks[1].optString(Defines.Jsonkey.AndroidAppLinkURL.key))
+        assertTrue("the second open credits the link: ${remote.opens[1]}", remote.opens[1].has(LINK_DATA))
+    }
+
+    @Test
+    fun firstDeepLinkFails_aLaterCallWithItsOwnLink_sendsItsOwnLink() {
+        PrefHelper.getInstance(context).randomizedBundleToken = "rbt"
+        remote.failFirstDeepLink = true
+        remote.holdFirstDeepLink = true
+        Branch.getInstance().requestDeepLinkData(Uri.parse(LINK_A)) { _, _ -> }
+        awaitDeepLinks(1)
+        Branch.getInstance().requestDeepLinkData(Uri.parse(LINK_C)) { _, _ -> }
+        remote.firstDeepLinkReleased.countDown()
+        awaitOpens(2)
+
+        assertEquals(LINK_C, remote.deepLinks[1].optString(Defines.Jsonkey.AndroidAppLinkURL.key))
+        assertCreditedOnce(LINK_C)
+    }
+
+    @Test
+    fun launchFromTheIcon_withALinkSavedBeforeAndroidEndedTheApp_sendsNoLink() {
+        // The earlier launch's process ended before its /v3/events/open succeeded and before the app went to the background.
+        val prefs = PrefHelper.getInstance(context)
+        prefs.randomizedBundleToken = "rbt"
+        prefs.appLink = LINK_A
+        prefs.externalIntentUri = LINK_A
+        val launcher = screen(launcherIntent()).create().start()
+        Branch.getInstance().requestDeepLinkData(launcher.get()) { _, _ -> }
+        awaitOpens(1)
+
+        assertNotCredited(0)
+    }
+
+    @Test
+    fun pushOpensAScreen_whileAnEarlierCallIsOnTheNetwork_sendsThePushLink() {
+        PrefHelper.getInstance(context).randomizedBundleToken = "rbt"
+        remote.holdFirstDeepLink = true
+        val launcher = screen(launcherIntent()).create()
+        Branch.getInstance().requestDeepLinkData(launcher.get()) { _, _ -> }
+        awaitDeepLinks(1)
+        val push = screen(Intent(Intent.ACTION_MAIN).putExtra(Defines.IntentKeys.BranchURI.key, PUSH_LINK)).create()
+        Branch.getInstance().requestDeepLinkData(push.get()) { _, _ -> }
+        remote.firstDeepLinkReleased.countDown()
+        awaitOpens(2)
+
+        assertEquals(PUSH_LINK, remote.deepLinks[1].optString(Defines.Jsonkey.AndroidPushIdentifier.key))
     }
 
     @Test
@@ -624,6 +802,17 @@ class LaunchScreenRebuildTest : BranchTestBase() {
 
     private fun linkIntent(link: String) = Intent(Intent.ACTION_VIEW, Uri.parse(link))
 
+    /** The app opened from its icon: no link in the intent. */
+    private fun launcherIntent() = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+
+    /** One open credits the install referrer's link, and the second call's /v3/deeplink doesn't send it. */
+    private fun assertInstallsLinkCreditedOnce() {
+        assertEquals("one open credits the install's link: ${remote.opens}", 1, remote.opens.count { it.has(LINK_DATA) })
+        assertTrue("open 0 credits the install's link: ${remote.opens[0]}", remote.opens[0].has(LINK_DATA))
+        assertEquals(REFERRER_CLICK_ID, remote.deepLinks[0].optString(Defines.Jsonkey.LinkIdentifier.key))
+        assertNotCredited(1)
+    }
+
     /** Home, then Android saves the screen, as before it ends the app's process. */
     private fun backgroundAndSave(screen: ActivityController<Activity>): Bundle {
         setProcessState(Lifecycle.State.RESUMED)
@@ -720,6 +909,16 @@ class LaunchScreenRebuildTest : BranchTestBase() {
         assertEquals(count, Branch.getInstance().requestQueue_.getSize())
     }
 
+    /** Until count /v3/events/open reached the server, whatever their responses. */
+    private fun awaitOpensSent(count: Int) {
+        val deadline = System.currentTimeMillis() + 10_000
+        while (remote.opens.size < count && System.currentTimeMillis() < deadline) {
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertEquals(count, remote.opens.size)
+    }
+
     private fun awaitOpens(count: Int) {
         val deadline = System.currentTimeMillis() + 10_000
         while (remote.opens.size < count && System.currentTimeMillis() < deadline) {
@@ -742,6 +941,7 @@ class LaunchScreenRebuildTest : BranchTestBase() {
         const val LINK_A = "https://example.app.link/linkA"
         const val LINK_C = "https://example.app.link/linkC"
         const val SCHEME_LINK = "exampleapp://open?link_click_id=123456"
+        const val PUSH_LINK = "https://example.app.link/push"
         const val LINK_DATA = "link_data"
         const val CLICKED = "+clicked_branch_link"
         const val REFERRER_CLICK_ID = "referrer-click-id"

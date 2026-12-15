@@ -35,7 +35,8 @@ internal class RequestDeepLink(
     // /v3/deeplink and its open send no link, not even the install referrer's; its open sends no link_data, not
     // even the install's; and its response leaves sessionParams and linkClickID as the earlier call's response saved them.
     // While attribution is off its /v3/deeplink still sends the saved link: one without a link isn't sent then, and its
-    // callback needs the link.
+    // callback needs the link. Also set for a request that failed and handed its link to a later call's request, so
+    // its open sends no link.
     @Volatile var sendsNoLink = false
         private set
 
@@ -45,9 +46,15 @@ internal class RequestDeepLink(
     }
 
     /** Sends the launch link of an earlier call's request that was cancelled before it was sent, and left it to this one. */
-    fun takeLaunchLink(cancelled: RequestDeepLink) {
-        cancelled.launchLink?.let { launchLink = JSONObject(it.toString()) }
-        if (installReferrerClickId == null) installReferrerClickId = cancelled.installReferrerClickId
+    fun takeLaunchLink(cancelled: RequestDeepLink) = takeLaunchLink(cancelled.launchLink, cancelled.installReferrerClickId)
+
+    /**
+     * Sends link, the launch link of an earlier call's request that was cancelled or failed and left it to this one,
+     * and keeps referrerClickId, the install referrer's click id that request kept.
+     */
+    fun takeLaunchLink(link: JSONObject?, referrerClickId: String?) {
+        link?.let { launchLink = JSONObject(it.toString()) }
+        if (installReferrerClickId == null) installReferrerClickId = referrerClickId
         sendsNoLink = false
     }
 
@@ -180,8 +187,17 @@ internal class RequestDeepLink(
         val error = BranchError("Trouble initializing Branch. $this failed. $causeMsg", statusCode)
         onInitSessionFailed(error)
 
-        // A failed /v3/deeplink's open has no link_data.
         if (!responseHandled) {
+            // A later call that sends no link because of this one sends this one's link instead, and this one's
+            // open sends none.
+            if (!sendsNoLink) {
+                val link = launchLinkForOpen()
+                if (link != null && link.length() > 0 &&
+                    Branch.getInstance().requestQueue_.handOnLaunchLink(this, link, installReferrerClickId)) {
+                    sendsNoLink = true
+                }
+            }
+            // A failed /v3/deeplink's open has no link_data.
             Branch.getInstance().sendOpenAfterDeepLink(this, null)
         }
 

@@ -1599,7 +1599,8 @@ public class Branch {
 
     private boolean extractClickID(Uri data, Activity activity) {
         try {
-            if (data == null || !data.isHierarchical()) return false;
+            // An intent read before has no click id left, except Android's copy of a rebuilt screen's intent.
+            if (data == null || !data.isHierarchical() || isIntentParamsAlreadyConsumed(activity)) return false;
 
             String linkClickID = data.getQueryParameter(Defines.Jsonkey.LinkClickID.getKey());
             if (linkClickID == null) return false;
@@ -1789,7 +1790,7 @@ public class Branch {
         boolean owed;
         // The callback of the sendOpen calls that asked for it while it could not be sent, or null.
         @Nullable BranchReferralInitListener callback;
-        // An earlier call's open credits its launch, so it sends no link_data.
+        // Another call's open credits its launch, so it sends no link_data.
         boolean sendsNoLink;
         // The visit of its call (RequestDeepLink.visit): a call in a later visit doesn't leave its link to it or fold into it.
         int visit;
@@ -2276,10 +2277,18 @@ public class Branch {
         if (activity != null) {
             currentActivityReference_ = new WeakReference<>(activity);
         }
+        boolean earlierCallSendsLink = earlierCallSendsLaunchLink();
         boolean readsNoNewLink = false;
         // Android rebuilt the screen whose link this call carries, after it was read: not a new tap.
         if (launchScreenObserver_ != null && launchScreenObserver_.takeRebuildCall(uri)) {
             BranchLogger.v("readLaunchLink: " + uri + " is the link of a screen Android rebuilt, not a new tap");
+            readsNoNewLink = true;
+        } else if (earlierCallSendsLink && (carriesNoLaunchLink(uri, activity) || isSavedUriCallLink(uri, activity))) {
+            // A call with no link, or a Uri call with the saved link, while an earlier call still sends the saved
+            // link: another call for the same launch, as from a second lifecycle method, a rotation or a splash
+            // screen. Neither has an intent marked read to tell it by. Reading it would clear the saved link,
+            // which the install referrer may have set.
+            BranchLogger.v("readLaunchLink: an earlier call for this launch still sends its link");
             readsNoNewLink = true;
         } else if (uri != null || activity != null) {
             // Only this launch's link: readAndStripParam saves just the fields it finds. An intent read
@@ -2293,13 +2302,41 @@ public class Branch {
                 launchScreenObserver_.linkRead(uri, activity);
             }
         }
-        if (readsNoNewLink && earlierCallSendsLaunchLink()) {
+        if (readsNoNewLink && earlierCallSendsLink) {
             BranchLogger.v("readLaunchLink: an earlier call still sends the saved link, so this one sends none");
             request.keepNoLaunchLink();
         } else {
             // Also with no new link: the call that read the saved one may have been cancelled before sending it.
             request.keepLaunchLink();
         }
+    }
+
+    // Whether reading the call's link would save nothing: no Uri, and no push link in the screen's intent.
+    private boolean carriesNoLaunchLink(@Nullable Uri uri, @Nullable Activity activity) {
+        if (uri != null) {
+            return false;
+        }
+        Intent intent = activity == null ? null : activity.getIntent();
+        Bundle extras = intent == null ? null : intent.getExtras();
+        if (extras == null) {
+            return true;
+        }
+        try {
+            Object pushLink = extras.get(Defines.IntentKeys.BranchURI.getKey());
+            return pushLink == null || TextUtils.isEmpty(pushLink.toString());
+        } catch (Exception e) {
+            BranchLogger.d(e.getMessage());
+            return true;
+        }
+    }
+
+    // Whether a Uri call's link is the saved External_Intent_URI, which every clear of the saved link clears.
+    private boolean isSavedUriCallLink(@Nullable Uri uri, @Nullable Activity activity) {
+        if (uri == null || activity != null) {
+            return false;
+        }
+        String strippedUrl = UniversalResourceAnalyser.getInstance(context_).getStrippedURL(uri.toString());
+        return strippedUrl != null && strippedUrl.equals(prefHelper_.getExternalIntentUri());
     }
 
     // Whether an earlier call's request, which sends the saved launch link, is queued or executing, or its

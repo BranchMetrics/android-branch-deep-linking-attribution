@@ -49,7 +49,7 @@ internal fun ServerRequestInitSession.putLaunchLink(link: JSONObject, keepReferr
 
 /**
  * @param launchLink The launch link fields for this open, or null to send the saved ones.
- * @param sendsNoLink True for the open of a call whose launch an earlier call's open credits: it sends no link_data
+ * @param sendsNoLink True for the open of a call whose launch another call's open credits: it sends no link_data
  * and not the install referrer's link_identifier.
  */
 internal class RequestOpen @JvmOverloads constructor(
@@ -79,7 +79,7 @@ internal class RequestOpen @JvmOverloads constructor(
                     Defines.Jsonkey.RandomizedBundleToken.key,
                     rbt)
             }
-            // The open of a call whose launch an earlier call's open credits sends no link_data.
+            // The open of a call whose launch another call's open credits sends no link_data.
             if(!sendsNoLink && responseData != null && responseData.has("data")){
                 val dataString = responseData.getString("data")
                 val dataJSON = JSONObject(dataString)
@@ -170,6 +170,11 @@ internal class RequestOpen @JvmOverloads constructor(
 
         val error = BranchError("Trouble initializing Branch. $this failed. $causeMsg", statusCode)
         onInitSessionFailed(error)
+
+        // A later call that sends no link because of this open's call sends the link instead.
+        if (!sendsNoLink && launchLink != null && launchLink.length() > 0) {
+            Branch.getInstance().requestQueue_.handOnLaunchLink(this, launchLink, null)
+        }
 
         if (callback_ != null) {
             val obj = JSONObject()
