@@ -602,17 +602,31 @@ public class PrefHelper {
     }
 
     /**
-     * Sets the randomly generated UUID sent as custom_vendor_id.
-     * @param uuid The UUID to store.
+     * No-op. The anonymous ID is read from the Meta SDK and cannot be set.
+     * @param uuid Ignored.
+     * @deprecated The anonymous ID is read from the Meta SDK.
      */
+    @Deprecated
     public void setAnonID(String uuid){
-        setString(KEY_ANON_ID, uuid);
+        BranchLogger.w("setAnonID is deprecated and has no effect. The anonymous ID is read from the Meta SDK.");
     }
 
     /**
-     * Returns the randomly generated UUID sent as custom_vendor_id.
+     * Returns the Meta SDK anonymous ID, or {@link #NO_STRING_VALUE} if it is unavailable.
+     * @deprecated The anonymous ID is read from the Meta SDK.
      */
+    @Deprecated
     public String getAnonID() {
+        DeviceInfo deviceInfo = DeviceInfo.getInstance();
+        String anonID = deviceInfo != null ? deviceInfo.fbSdkAnonId() : null;
+        return anonID != null ? anonID : NO_STRING_VALUE;
+    }
+
+    void setCustomVendorId(String uuid) {
+        setString(KEY_ANON_ID, uuid);
+    }
+
+    String getCustomVendorId() {
         return getString(KEY_ANON_ID);
     }
     

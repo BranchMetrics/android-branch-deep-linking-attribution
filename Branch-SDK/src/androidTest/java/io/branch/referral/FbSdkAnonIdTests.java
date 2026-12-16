@@ -185,9 +185,30 @@ public class FbSdkAnonIdTests extends BranchTest {
     }
 
     @Test
+    @SuppressWarnings("deprecation")
+    public void testDeprecatedPrefHelperGetterReturnsMetaValueAndSetterIsIgnored() {
+        initWithStub();
+        String customVendorId = SystemObserver.getAnonID(getTestContext());
+        TestFbSdkAppEventsLogger.anonymousAppDeviceGUID = META_ANON_ID;
+        Assert.assertEquals(META_ANON_ID, prefHelper.getAnonID());
+
+        prefHelper.setAnonID("custom-value");
+        Assert.assertEquals(META_ANON_ID, prefHelper.getAnonID());
+        Assert.assertEquals(customVendorId, prefHelper.getCustomVendorId());
+    }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    public void testDeprecatedPrefHelperGetterReturnsNoValueWithoutMeta() {
+        initWithStub();
+        TestFbSdkAppEventsLogger.anonymousAppDeviceGUID = null;
+        Assert.assertEquals(PrefHelper.NO_STRING_VALUE, prefHelper.getAnonID());
+    }
+
+    @Test
     public void testLegacyGuidNeverUsed() throws Exception {
         initWithStub();
-        prefHelper.setString(PrefHelper.KEY_ANON_ID, LEGACY_GUID);
+        prefHelper.setCustomVendorId(LEGACY_GUID);
 
         TestFbSdkAppEventsLogger.anonymousAppDeviceGUID = null;
         Assert.assertFalse(installPost().has(ANON_ID_KEY));

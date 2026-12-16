@@ -391,11 +391,16 @@ class DeviceInfo {
     }
 
     /**
-     * @return the Branch-generated UUID sent as custom_vendor_id, or null if tracking is disabled.
-     * Generates and stores a new UUID if none is stored.
+     * @return the Branch-generated UUID sent as custom_vendor_id, or null if tracking is disabled or the
+     * attribution level is NONE. Generates and stores a new UUID if none is stored.
      */
     private String customVendorId() {
         if (TrackingController.isTrackingDisabled(context_)) {
+            return null;
+        }
+        PrefHelper prefHelper = PrefHelper.getInstance(context_);
+        if (prefHelper.isAttributionLevelInitialized()
+                && prefHelper.getConsumerProtectionAttributionLevel() == Defines.BranchAttributionLevel.NONE) {
             return null;
         }
         return SystemObserver.getAnonID(context_);

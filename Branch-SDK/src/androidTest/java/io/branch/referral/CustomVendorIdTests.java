@@ -62,7 +62,7 @@ public class CustomVendorIdTests extends BranchTest {
         init();
         String id = SystemObserver.getAnonID(getTestContext());
         Assert.assertEquals(id, UUID.fromString(id).toString());
-        Assert.assertEquals(id, prefHelper.getAnonID());
+        Assert.assertEquals(id, prefHelper.getCustomVendorId());
     }
 
     @Test
@@ -108,16 +108,30 @@ public class CustomVendorIdTests extends BranchTest {
     }
 
     @Test
-    public void testSentAtEveryAttributionLevel() throws Exception {
+    public void testOmittedOnlyAtAttributionLevelNone() throws Exception {
         init();
         String id = SystemObserver.getAnonID(getTestContext());
 
         for (Defines.BranchAttributionLevel level : Defines.BranchAttributionLevel.values()) {
             prefHelper.setConsumerProtectionAttributionLevel(level);
-            Assert.assertEquals(level.toString(), id, installPost().getString(CUSTOM_VENDOR_ID_KEY));
-            Assert.assertEquals(level.toString(), id, openPost().getString(CUSTOM_VENDOR_ID_KEY));
-            Assert.assertEquals(level.toString(), id, eventUserData().getString(CUSTOM_VENDOR_ID_KEY));
+            String expected = level == Defines.BranchAttributionLevel.NONE ? null : id;
+            Assert.assertEquals(level.toString(), expected, installPost().optString(CUSTOM_VENDOR_ID_KEY, null));
+            Assert.assertEquals(level.toString(), expected, openPost().optString(CUSTOM_VENDOR_ID_KEY, null));
+            Assert.assertEquals(level.toString(), expected, eventUserData().optString(CUSTOM_VENDOR_ID_KEY, null));
         }
+        // The stored value is kept at NONE.
+        Assert.assertEquals(id, prefHelper.getCustomVendorId());
+    }
+
+    @Test
+    public void testNonUuidStoredValueIsReplaced() throws Exception {
+        // Before 5.22.0 apps could store any value with PrefHelper.setAnonID.
+        init();
+        prefHelper.setCustomVendorId("XZ1234-APP-SUPPLIED");
+
+        String id = installPost().getString(CUSTOM_VENDOR_ID_KEY);
+        Assert.assertEquals(id, UUID.fromString(id).toString());
+        Assert.assertEquals(id, prefHelper.getCustomVendorId());
     }
 
     @Test
@@ -153,12 +167,12 @@ public class CustomVendorIdTests extends BranchTest {
         String id = SystemObserver.getAnonID(getTestContext());
 
         Branch.getInstance().disableTracking(true);
-        Assert.assertEquals(PrefHelper.NO_STRING_VALUE, prefHelper.getAnonID());
+        Assert.assertEquals(PrefHelper.NO_STRING_VALUE, prefHelper.getCustomVendorId());
         Assert.assertFalse(installPost().has(CUSTOM_VENDOR_ID_KEY));
         Assert.assertFalse(openPost().has(CUSTOM_VENDOR_ID_KEY));
         Assert.assertFalse(eventUserData().has(CUSTOM_VENDOR_ID_KEY));
         // Building requests while tracking is disabled does not generate a new value.
-        Assert.assertEquals(PrefHelper.NO_STRING_VALUE, prefHelper.getAnonID());
+        Assert.assertEquals(PrefHelper.NO_STRING_VALUE, prefHelper.getCustomVendorId());
 
         // Once tracking is back on, a new value is generated.
         prefHelper.setBool(PrefHelper.KEY_TRACKING_STATE, false);
