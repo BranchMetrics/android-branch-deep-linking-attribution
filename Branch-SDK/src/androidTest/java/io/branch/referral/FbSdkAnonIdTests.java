@@ -188,7 +188,7 @@ public class FbSdkAnonIdTests extends BranchTest {
     @SuppressWarnings("deprecation")
     public void testDeprecatedPrefHelperGetterReturnsMetaValueAndSetterIsIgnored() {
         initWithStub();
-        String customVendorId = SystemObserver.getAnonID(getTestContext());
+        String customVendorId = SystemObserver.getCustomVendorId(getTestContext());
         TestFbSdkAppEventsLogger.anonymousAppDeviceGUID = META_ANON_ID;
         Assert.assertEquals(META_ANON_ID, prefHelper.getAnonID());
 

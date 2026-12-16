@@ -60,7 +60,7 @@ public class CustomVendorIdTests extends BranchTest {
     @Test
     public void testIsUuid() {
         init();
-        String id = SystemObserver.getAnonID(getTestContext());
+        String id = SystemObserver.getCustomVendorId(getTestContext());
         Assert.assertEquals(id, UUID.fromString(id).toString());
         Assert.assertEquals(id, prefHelper.getCustomVendorId());
     }
@@ -68,15 +68,15 @@ public class CustomVendorIdTests extends BranchTest {
     @Test
     public void testStableAcrossCallsAndLaunches() {
         init();
-        String id = SystemObserver.getAnonID(getTestContext());
-        Assert.assertEquals(id, SystemObserver.getAnonID(getTestContext()));
+        String id = SystemObserver.getCustomVendorId(getTestContext());
+        Assert.assertEquals(id, SystemObserver.getCustomVendorId(getTestContext()));
 
         // Simulate a relaunch: new singletons, same SharedPreferences.
         branch.setInitState(Branch.SessionState.UNINITIALISED);
         Branch.shutDown();
         branch = null;
         init();
-        Assert.assertEquals(id, SystemObserver.getAnonID(getTestContext()));
+        Assert.assertEquals(id, SystemObserver.getCustomVendorId(getTestContext()));
     }
 
     @Test
@@ -97,7 +97,7 @@ public class CustomVendorIdTests extends BranchTest {
     @Test
     public void testSentOnV1AndV2() throws Exception {
         init();
-        String id = SystemObserver.getAnonID(getTestContext());
+        String id = SystemObserver.getCustomVendorId(getTestContext());
 
         JSONObject install = installPost();
         Assert.assertEquals(id, install.getString(CUSTOM_VENDOR_ID_KEY));
@@ -110,7 +110,7 @@ public class CustomVendorIdTests extends BranchTest {
     @Test
     public void testOmittedOnlyAtAttributionLevelNone() throws Exception {
         init();
-        String id = SystemObserver.getAnonID(getTestContext());
+        String id = SystemObserver.getCustomVendorId(getTestContext());
 
         for (Defines.BranchAttributionLevel level : Defines.BranchAttributionLevel.values()) {
             prefHelper.setConsumerProtectionAttributionLevel(level);
@@ -137,7 +137,7 @@ public class CustomVendorIdTests extends BranchTest {
     @Test
     public void testIndependentOfMetaAnonId() throws Exception {
         init();
-        String id = SystemObserver.getAnonID(getTestContext());
+        String id = SystemObserver.getCustomVendorId(getTestContext());
 
         TestFbSdkAppEventsLogger.anonymousAppDeviceGUID = META_ANON_ID;
         JSONObject install = installPost();
@@ -151,7 +151,7 @@ public class CustomVendorIdTests extends BranchTest {
         DeviceInfo nextLaunch = new DeviceInfo(getTestContext());
         nextLaunch.fbSdkLoggerClassName = TestFbSdkAppEventsLogger.class.getName();
         Assert.assertNull(nextLaunch.fbSdkAnonId());
-        Assert.assertEquals(id, SystemObserver.getAnonID(getTestContext()));
+        Assert.assertEquals(id, SystemObserver.getCustomVendorId(getTestContext()));
     }
 
     @Test
@@ -164,7 +164,7 @@ public class CustomVendorIdTests extends BranchTest {
     @Test
     public void testClearedAndOmittedWhenTrackingDisabled() throws Exception {
         init();
-        String id = SystemObserver.getAnonID(getTestContext());
+        String id = SystemObserver.getCustomVendorId(getTestContext());
 
         Branch.getInstance().disableTracking(true);
         Assert.assertEquals(PrefHelper.NO_STRING_VALUE, prefHelper.getCustomVendorId());

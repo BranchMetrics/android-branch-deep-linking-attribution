@@ -403,7 +403,7 @@ class DeviceInfo {
                 && prefHelper.getConsumerProtectionAttributionLevel() == Defines.BranchAttributionLevel.NONE) {
             return null;
         }
-        return SystemObserver.getAnonID(context_);
+        return SystemObserver.getCustomVendorId(context_);
     }
 
     /**

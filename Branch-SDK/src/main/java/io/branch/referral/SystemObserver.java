@@ -86,16 +86,16 @@ abstract class SystemObserver {
      * Randomly generated value sent as custom_vendor_id. Generates and stores a new UUID if none is
      * stored or the stored value is not a UUID.
      *
-     * @return anon A {@link String} value that is a randomly generated UUID
+     * @return A {@link String} value that is a randomly generated UUID
      */
-    static String getAnonID(Context context) {
+    static String getCustomVendorId(Context context) {
         PrefHelper prefHelper = PrefHelper.getInstance(context);
-        String anonID = prefHelper.getCustomVendorId();
-        if (!isUuid(anonID)) {
-            anonID = UUID.randomUUID().toString();
-            prefHelper.setCustomVendorId(anonID);
+        String customVendorId = prefHelper.getCustomVendorId();
+        if (!isUuid(customVendorId)) {
+            customVendorId = UUID.randomUUID().toString();
+            prefHelper.setCustomVendorId(customVendorId);
         }
-        return anonID;
+        return customVendorId;
     }
 
     private static boolean isUuid(String value) {
