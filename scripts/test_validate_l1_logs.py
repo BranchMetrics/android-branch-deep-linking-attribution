@@ -123,6 +123,14 @@ class MetaAnonIdTests(unittest.TestCase):
             self.assertTrue(row.strip().startswith("✗"), f"anon_id row not marked failed: {row}")
             self.assertIn("does not start with 'XZ'", row)
 
+class CustomVendorIdTests(unittest.TestCase):
+    def test_missing_custom_vendor_id_fails_with_named_error(self):
+        errors, _ = _run_validation("missing_custom_vendor_id.txt")
+        self.assertEqual(
+            errors,
+            ["Request 1 (/v1/install): missing required field 'custom_vendor_id'"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

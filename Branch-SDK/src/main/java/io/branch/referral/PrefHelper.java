@@ -201,10 +201,6 @@ public class PrefHelper {
     private PrefHelper(Context context) {
         this.appSharedPrefs_ = context.getSharedPreferences(SHARED_PREF_FILE, Context.MODE_PRIVATE);
         this.prefsEditor_ = this.appSharedPrefs_.edit();
-        // The SDK no longer generates its own anonymous ID; delete the one older versions stored.
-        if (appSharedPrefs_.contains(KEY_ANON_ID)) {
-            prefsEditor_.remove(KEY_ANON_ID).apply();
-        }
     }
     
     /**
@@ -624,6 +620,14 @@ public class PrefHelper {
         DeviceInfo deviceInfo = DeviceInfo.getInstance();
         String anonID = deviceInfo != null ? deviceInfo.fbSdkAnonId() : null;
         return anonID != null ? anonID : NO_STRING_VALUE;
+    }
+
+    void setCustomVendorId(String uuid) {
+        setString(KEY_ANON_ID, uuid);
+    }
+
+    String getCustomVendorId() {
+        return getString(KEY_ANON_ID);
     }
     
     /**

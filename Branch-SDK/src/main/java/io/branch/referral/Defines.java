@@ -64,6 +64,7 @@ public class Defines {
         HardwareIDTypeRandom("random"),
         IsHardwareIDReal("is_hardware_id_real"),
         AnonID("anon_id"),
+        CustomVendorId("custom_vendor_id"),
         AppVersion("app_version"),
         APILevel("os_version"),
         Country("country"),

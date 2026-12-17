@@ -87,6 +87,7 @@ class ServerRequestCreateUrl extends ServerRequest {
 
             //Remove unnecessary fields
             linkPost_.remove("anon_id");
+            linkPost_.remove(Defines.Jsonkey.CustomVendorId.getKey());
             linkPost_.remove("is_hardware_id_real");
             linkPost_.remove("hardware_id");
 

@@ -1,7 +1,5 @@
 package io.branch.referral;
 
-import android.content.Context;
-import android.content.SharedPreferences;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 
@@ -190,12 +188,13 @@ public class FbSdkAnonIdTests extends BranchTest {
     @SuppressWarnings("deprecation")
     public void testDeprecatedPrefHelperGetterReturnsMetaValueAndSetterIsIgnored() {
         initWithStub();
+        String customVendorId = SystemObserver.getCustomVendorId(getTestContext());
         TestFbSdkAppEventsLogger.anonymousAppDeviceGUID = META_ANON_ID;
         Assert.assertEquals(META_ANON_ID, prefHelper.getAnonID());
 
         prefHelper.setAnonID("custom-value");
         Assert.assertEquals(META_ANON_ID, prefHelper.getAnonID());
-        Assert.assertFalse(prefHelper.hasPrefValue(PrefHelper.KEY_ANON_ID));
+        Assert.assertEquals(customVendorId, prefHelper.getCustomVendorId());
     }
 
     @Test
@@ -209,26 +208,17 @@ public class FbSdkAnonIdTests extends BranchTest {
     @Test
     public void testLegacyGuidNeverUsed() throws Exception {
         initWithStub();
-        prefHelper.setString(PrefHelper.KEY_ANON_ID, LEGACY_GUID);
+        prefHelper.setCustomVendorId(LEGACY_GUID);
 
         TestFbSdkAppEventsLogger.anonymousAppDeviceGUID = null;
         Assert.assertFalse(installPost().has(ANON_ID_KEY));
         Assert.assertFalse(eventUserData().has(ANON_ID_KEY));
+        Assert.assertEquals(LEGACY_GUID, installPost().getString(Defines.Jsonkey.CustomVendorId.getKey()));
+        Assert.assertEquals(LEGACY_GUID, eventUserData().getString(Defines.Jsonkey.CustomVendorId.getKey()));
 
         TestFbSdkAppEventsLogger.anonymousAppDeviceGUID = META_ANON_ID;
         Assert.assertEquals(META_ANON_ID, installPost().getString(ANON_ID_KEY));
         Assert.assertEquals(META_ANON_ID, eventUserData().getString(ANON_ID_KEY));
-    }
-
-    @Test
-    public void testLegacyGuidDeletedWhenPrefHelperCreated() {
-        // An upgraded app starts with the value an older SDK version stored, before any PrefHelper exists.
-        SharedPreferences prefs = getTestContext().getSharedPreferences("branch_referral_shared_pref", Context.MODE_PRIVATE);
-        prefs.edit().putString(PrefHelper.KEY_ANON_ID, LEGACY_GUID).commit();
-
-        initWithStub();
-        Assert.assertFalse(prefHelper.hasPrefValue(PrefHelper.KEY_ANON_ID));
-        Assert.assertFalse(prefs.contains(PrefHelper.KEY_ANON_ID));
     }
 
     @Test

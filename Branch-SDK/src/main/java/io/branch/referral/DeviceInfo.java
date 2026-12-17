@@ -66,6 +66,11 @@ class DeviceInfo {
                 requestObj.put(Defines.Jsonkey.IsHardwareIDReal.getKey(), hardwareID.isReal());
             }
 
+            String customVendorId = customVendorId();
+            if (!isNullOrEmptyOrBlank(customVendorId)) {
+                requestObj.put(Defines.Jsonkey.CustomVendorId.getKey(), customVendorId);
+            }
+
             String brandName = SystemObserver.getPhoneBrand();
             if (!isNullOrEmptyOrBlank(brandName)) {
                 requestObj.put(Defines.Jsonkey.Brand.getKey(), brandName);
@@ -152,6 +157,11 @@ class DeviceInfo {
             SystemObserver.UniqueId hardwareID = getHardwareID();
             if (!isNullOrEmptyOrBlank(hardwareID.getId())) {
                 userDataObj.put(Defines.Jsonkey.AndroidID.getKey(), hardwareID.getId());
+            }
+
+            String customVendorId = customVendorId();
+            if (!isNullOrEmptyOrBlank(customVendorId)) {
+                userDataObj.put(Defines.Jsonkey.CustomVendorId.getKey(), customVendorId);
             }
 
             String brandName = SystemObserver.getPhoneBrand();
@@ -378,6 +388,22 @@ class DeviceInfo {
 
     public String getOsName() {
         return systemObserver_.getOS(context_);
+    }
+
+    /**
+     * @return the Branch-generated UUID sent as custom_vendor_id, or null if tracking is disabled or the
+     * attribution level is NONE. Generates and stores a new UUID if none is stored.
+     */
+    private String customVendorId() {
+        if (TrackingController.isTrackingDisabled(context_)) {
+            return null;
+        }
+        PrefHelper prefHelper = PrefHelper.getInstance(context_);
+        if (prefHelper.isAttributionLevelInitialized()
+                && prefHelper.getConsumerProtectionAttributionLevel() == Defines.BranchAttributionLevel.NONE) {
+            return null;
+        }
+        return SystemObserver.getCustomVendorId(context_);
     }
 
     /**

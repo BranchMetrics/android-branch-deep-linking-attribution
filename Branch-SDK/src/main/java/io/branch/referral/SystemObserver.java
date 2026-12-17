@@ -83,6 +83,33 @@ abstract class SystemObserver {
     }
 
     /**
+     * Randomly generated value sent as custom_vendor_id. Generates and stores a new UUID if none is
+     * stored or the stored value is not a UUID.
+     *
+     * @return A {@link String} value that is a randomly generated UUID
+     */
+    static synchronized String getCustomVendorId(Context context) {
+        PrefHelper prefHelper = PrefHelper.getInstance(context);
+        String customVendorId = prefHelper.getCustomVendorId();
+        if (!isUuid(customVendorId)) {
+            customVendorId = UUID.randomUUID().toString();
+            prefHelper.setCustomVendorId(customVendorId);
+        }
+        return customVendorId;
+    }
+
+    private static boolean isUuid(String value) {
+        if (TextUtils.isEmpty(value) || value.equals(BLANK)) {
+            return false;
+        }
+        try {
+            return UUID.fromString(value).toString().equalsIgnoreCase(value);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    /**
      * Get the package name for this application.
      * @param context Context.
      * @return {@link String} with value as package name. Empty String in case of error
