@@ -62,7 +62,7 @@ class QueueOperationSetUserAlias(
         if (callback_ != null) {
             v("QueueOperationSetUserAlias handleFailure $this")
             val currentUserAlias = prefHelper_.userAlias
-            val error = BranchError("Error in setUserAlias method. Current user alias value: $currentUserAlias $causeMsg", -1)
+            val error = RequestFailure.Internal.toBranchError("Error in setUserAlias method. Current user alias value: $currentUserAlias $causeMsg")
             callback_!!.onInitFinished(JSONObject(), error)
         }
     }
