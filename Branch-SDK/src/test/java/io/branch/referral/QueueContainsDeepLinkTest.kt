@@ -35,15 +35,21 @@ class QueueContainsDeepLinkTest : BranchTestBase() {
 
     @Test
     fun queuedDeepLink_isFoundByContainsDeepLink() {
-        queue.enqueue(RequestDeepLink(RuntimeEnvironment.getApplication(), null, false))
+        queue.enqueue(locked(RequestDeepLink(RuntimeEnvironment.getApplication(), null, false)))
 
         assertTrue(queue.containsDeepLink())
     }
 
     @Test
     fun queuedOpen_isNotADeepLink() {
-        queue.enqueue(RequestOpen(RuntimeEnvironment.getApplication(), null, false, null))
+        queue.enqueue(locked(RequestOpen(RuntimeEnvironment.getApplication(), null, false, null)))
 
         assertFalse(queue.containsDeepLink())
+    }
+
+    // Kept queued, so it's never sent. A request that Branch.shutDown() cancels while it's being sent calls
+    // handleFailure, which reaches the next test's Branch instance through Branch.getInstance().
+    private fun <T : ServerRequest> locked(request: T): T = request.apply {
+        addProcessWaitLock(ServerRequest.PROCESS_WAIT_LOCK.GAID_FETCH_WAIT_LOCK)
     }
 }
