@@ -60,6 +60,10 @@ class ModernLinkGenerator(
     private val defaultTimeoutMs: Long = 10_000L
 ) {
     
+    private companion object {
+        const val HTTP_TOO_MANY_REQUESTS = 429
+    }
+
     // Legacy generator for fallback compatibility
     private val legacyGenerator = BranchLegacyLinkGenerator(prefHelper, branchRemoteInterface)
     
@@ -99,10 +103,14 @@ class ModernLinkGenerator(
                 return@withContext Result.success(cachedUrl)
             }
             
-            // Apply timeout to prevent ANR
-            withTimeout(timeoutMs) {
+            // The request runs in the generator's scope so the timeout can stop waiting for it.
+            // A late success is still cached by processLinkResponse; a late failure is dropped.
+            val request = scope.async(Dispatchers.IO) {
                 val response = performLinkRequest(linkData)
                 processLinkResponse(response, linkData)
+            }
+            withTimeout(timeoutMs) {
+                request.await()
             }
         } catch (e: TimeoutCancellationException) {
             Result.failure(
@@ -293,6 +301,14 @@ class ModernLinkGenerator(
                         )
                     )
                 }
+                HttpURLConnection.HTTP_CLIENT_TIMEOUT, HTTP_TOO_MANY_REQUESTS -> {
+                    Result.failure(
+                        BranchLinkGenerationException.ServerException(
+                            response.statusCode,
+                            "Server could not take the request (Status: ${response.statusCode})"
+                        )
+                    )
+                }
                 in 400..499 -> {
                     Result.failure(
                         BranchLinkGenerationException.InvalidRequestException(
@@ -339,16 +355,17 @@ class ModernLinkGenerator(
                 BranchError(exception.message ?: "Invalid request", BranchError.ERR_BRANCH_INVALID_REQUEST)
             
             is BranchLinkGenerationException.ServerException -> {
-                val errorCode = when (exception.statusCode) {
+                val errorCode = when (val status = exception.statusCode) {
                     HttpURLConnection.HTTP_CONFLICT -> BranchError.ERR_BRANCH_RESOURCE_CONFLICT
                     in 500..599 -> BranchError.ERR_BRANCH_UNABLE_TO_REACH_SERVERS
-                    else -> BranchError.ERR_BRANCH_INVALID_REQUEST
+                    HttpURLConnection.HTTP_CLIENT_TIMEOUT, HTTP_TOO_MANY_REQUESTS -> status
+                    else -> if (status < 0) status else BranchError.ERR_BRANCH_INVALID_REQUEST
                 }
                 BranchError(exception.message ?: "Server error", errorCode)
             }
             
             is BranchLinkGenerationException.NetworkException -> 
-                BranchError(exception.message ?: "Network error", BranchError.ERR_BRANCH_NO_CONNECTIVITY)
+                BranchError(exception.message ?: "Network error", BranchError.ERR_OTHER)
             
             is BranchLinkGenerationException.NotInitializedException -> 
                 BranchError(exception.message ?: "Not initialized", BranchError.ERR_BRANCH_NOT_INSTANTIATED)

@@ -451,7 +451,7 @@ class BranchRequestQueue private constructor(private val context: Context) {
             // Check if tracking is disabled
             val branch = Branch.getInstance()
             if (branch.trackingController.isTrackingDisabled && !request.prepareExecuteWithoutTracking()) {
-                BranchLogger.v("Tracking is disabled, handling response")
+                BranchLogger.v("The attribution level is NONE, handling response")
                 fail(request, RequestFailure.AttributionNone, "")
                 return@withContext
             }
@@ -680,7 +680,7 @@ class BranchRequestQueue private constructor(private val context: Context) {
         try {
             val branch = Branch.getInstance()
             if (branch.trackingController.isTrackingDisabled) {
-                BranchLogger.v("Tracking is disabled, skipping token processing")
+                BranchLogger.v("The attribution level is NONE, skipping token processing")
                 return
             }
             

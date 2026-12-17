@@ -344,7 +344,8 @@ public class BranchUniversalObject implements Parcelable {
     }
     
     /**
-     * Creates a short url for the BUO asynchronously
+     * Creates a short url for the BUO asynchronously.
+     * If the link is not created within 10 seconds, the callback receives {@link io.branch.referral.BranchError#ERR_BRANCH_REQ_TIMED_OUT}.
      *
      * @param context        {@link Context} instance
      * @param linkProperties An object of {@link LinkProperties} specifying the properties of this link
@@ -360,6 +361,7 @@ public class BranchUniversalObject implements Parcelable {
     
     /**
      * Creates a short url for the BUO asynchronously.
+     * If the link is not created within 10 seconds, the callback receives {@link io.branch.referral.BranchError#ERR_BRANCH_REQ_TIMED_OUT}.
      *
      * @param context          {@link Context} instance
      * @param linkProperties   An object of {@link LinkProperties} specifying the properties of this link

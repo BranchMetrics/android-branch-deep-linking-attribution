@@ -72,7 +72,7 @@ class BranchRequestQueueAdapter private constructor(context: Context) {
         
         // Check if tracking is disabled first (same as original logic)
         if (Branch.getInstance().trackingController.isTrackingDisabled && !request.prepareExecuteWithoutTracking()) {
-            val errMsg = "Requested operation cannot be completed since tracking is disabled [${request.requestPath_.getPath()}]"
+            val errMsg = "Request: ${request.requestPath_.getPath()}."
             BranchLogger.d(errMsg)
             request.handleFailure(RequestFailure.AttributionNone.code, errMsg)
             return
