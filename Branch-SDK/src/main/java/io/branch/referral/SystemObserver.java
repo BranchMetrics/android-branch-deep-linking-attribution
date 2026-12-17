@@ -88,7 +88,7 @@ abstract class SystemObserver {
      *
      * @return A {@link String} value that is a randomly generated UUID
      */
-    static String getCustomVendorId(Context context) {
+    static synchronized String getCustomVendorId(Context context) {
         PrefHelper prefHelper = PrefHelper.getInstance(context);
         String customVendorId = prefHelper.getCustomVendorId();
         if (!isUuid(customVendorId)) {

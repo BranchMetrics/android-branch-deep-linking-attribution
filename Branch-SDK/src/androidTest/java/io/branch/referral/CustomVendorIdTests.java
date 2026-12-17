@@ -72,6 +72,7 @@ public class CustomVendorIdTests extends BranchTest {
         Assert.assertEquals(id, SystemObserver.getCustomVendorId(getTestContext()));
 
         // Simulate a relaunch: new singletons, same SharedPreferences.
+        activityScenario.close();
         branch.setInitState(Branch.SessionState.UNINITIALISED);
         Branch.shutDown();
         branch = null;
