@@ -93,10 +93,30 @@ public class BranchError {
     
     public BranchError(String failMsg, int statusCode) {
         errorCode_ = resolveErrorCode(statusCode);
-        String context = failMsg == null ? "" : failMsg.trim();
+        String context = endContext(failMsg);
         String tableText = getTableText(errorCode_).trim();
         errorMessage_ = context.isEmpty() ? tableText : context + " " + tableText;
         isRetryable_ = computeRetryable(errorCode_);
+    }
+
+    /*
+     * <p> Trims the call-site context and ends it with a period, unless it is empty or already
+     * ends with '.', '!', '?' or ':' </p>
+     *
+     * @param failMsg The call-site context, or null
+     *
+     * @return The trimmed context, or an empty string if there is none
+     */
+    private static String endContext(String failMsg) {
+        String context = failMsg == null ? "" : failMsg.trim();
+        if (context.isEmpty()) {
+            return context;
+        }
+        char last = context.charAt(context.length() - 1);
+        if (last == '.' || last == '!' || last == '?' || last == ':') {
+            return context;
+        }
+        return context + ".";
     }
 
     /*

@@ -305,7 +305,7 @@ class ModernLinkGenerator(
                     Result.failure(
                         BranchLinkGenerationException.ServerException(
                             response.statusCode,
-                            "Server could not take the request (Status: ${response.statusCode})"
+                            "Server could not take the request"
                         )
                     )
                 }

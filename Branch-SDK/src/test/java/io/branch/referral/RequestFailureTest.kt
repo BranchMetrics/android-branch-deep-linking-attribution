@@ -57,6 +57,6 @@ class RequestFailureTest {
         val error = RequestFailure.Internal.toBranchError("Error in logout method. Current identity value: bob")
 
         assertEquals(BranchError.ERR_OTHER, error.errorCode)
-        assertEquals("Error in logout method. Current identity value: bob Branch encountered an error.", error.message)
+        assertEquals("Error in logout method. Current identity value: bob. Branch encountered an error.", error.message)
     }
 }

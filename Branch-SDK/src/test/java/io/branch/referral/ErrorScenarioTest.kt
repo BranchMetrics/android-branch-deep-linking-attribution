@@ -167,12 +167,19 @@ class ErrorScenarioTest : BranchTestBase() {
     }
 
     /** Logs one event against the fake network and checks what its callback receives. */
-    private fun assertQueuedRow(code: Int, retryable: Boolean, expectedAttempts: Int, causeAndText: String) {
+    private fun assertQueuedRow(
+        code: Int,
+        retryable: Boolean,
+        expectedAttempts: Int,
+        text: String,
+        serverMessage: String? = null
+    ) {
         attempts.clear()
         val error = logEvent().awaitError()
+        val cause = if (serverMessage == null) "" else " $serverMessage"
         assertError(
             error, code, retryable,
-            "Failed logEvent server request: $code $causeAndText",
+            "Failed logEvent server request: $code$cause. $text",
             expectedAttempts, EVENT_PATH
         )
     }
@@ -434,7 +441,7 @@ class ErrorScenarioTest : BranchTestBase() {
         assertQueuedRow(500, true, ALL_ATTEMPTS, SERVER_TEXT)
 
         respondWith(500, """{"error":{"message":"Service unavailable"}}""")
-        assertQueuedRow(500, true, ALL_ATTEMPTS, "Service unavailable. $SERVER_TEXT")
+        assertQueuedRow(500, true, ALL_ATTEMPTS, SERVER_TEXT, serverMessage = "Service unavailable")
     }
 
     @Test
@@ -467,10 +474,10 @@ class ErrorScenarioTest : BranchTestBase() {
         assertQueuedRow(404, false, 1, "The network request was invalid.")
 
         respondWith(404, """{"error":{"message":"Not found"}}""")
-        assertQueuedRow(404, false, 1, "Not found. The network request was invalid.")
+        assertQueuedRow(404, false, 1, "The network request was invalid.", serverMessage = "Not found")
 
         respondWith(400, """{"error":{"message":"Invalid or no matching key"}}""")
-        assertQueuedRow(400, false, 1, "Invalid or no matching key. The network request was invalid.")
+        assertQueuedRow(400, false, 1, "The network request was invalid.", serverMessage = "Invalid or no matching key")
     }
 
     // Queued transport rows, through logEvent
@@ -604,7 +611,7 @@ class ErrorScenarioTest : BranchTestBase() {
 
         assertError(
             error, BranchError.ERR_BRANCH_REQ_TIMED_OUT, true,
-            "Failed logEvent server request: -111 Request exceeded timeout (30000ms) " +
+            "Failed logEvent server request: -111 Request exceeded timeout (30000ms). " +
                 "The request to the Branch servers timed out.",
             1, EVENT_PATH // the first event's attempt; the timed-out event is never sent
         )
@@ -657,15 +664,16 @@ class ErrorScenarioTest : BranchTestBase() {
 
     // Short links, through generateShortUrl
 
-    private fun assertShortLinkRow(code: Int, retryable: Boolean, expectedAttempts: Int, text: String) {
+    private fun assertShortLinkRow(code: Int, retryable: Boolean, expectedAttempts: Int, text: String): BranchError {
         attempts.clear()
         val result = generateShortUrl(BranchShortLinkBuilder(context).setChannel("row")).await(15)
         val error = result.error ?: throw AssertionError("expected an error for code $code")
         assertNull(result.url)
         assertEquals("code", code, error.errorCode)
         assertEquals("isRetryable", retryable, error.isRetryable)
-        assertTrue("message: ${error.message}", error.message.endsWith(text))
+        assertTrue("message: ${error.message}", error.message.endsWith(". $text"))
         assertEquals("network attempts for code $code", expectedAttempts, attemptsTo(LINK_PATH))
+        return error
     }
 
     @Test
@@ -674,15 +682,30 @@ class ErrorScenarioTest : BranchTestBase() {
         useFakeNetwork()
 
         respondWith(409)
-        assertShortLinkRow(BranchError.ERR_BRANCH_RESOURCE_CONFLICT, false, 1, "A resource with this identifier already exists.")
+        assertEquals(
+            "Resource conflict - alias may already exist (Status: 409). A resource with this identifier already exists.",
+            assertShortLinkRow(BranchError.ERR_BRANCH_RESOURCE_CONFLICT, false, 1, "A resource with this identifier already exists.").message
+        )
         respondWith(500)
-        assertShortLinkRow(BranchError.ERR_BRANCH_UNABLE_TO_REACH_SERVERS, true, ALL_ATTEMPTS, SERVER_TEXT)
+        assertEquals(
+            "Server error during link generation (Status: 500). $SERVER_TEXT",
+            assertShortLinkRow(BranchError.ERR_BRANCH_UNABLE_TO_REACH_SERVERS, true, ALL_ATTEMPTS, SERVER_TEXT).message
+        )
         respondWith(429)
-        assertShortLinkRow(429, true, 1, "The Branch servers are limiting requests, please try again shortly.")
+        assertEquals(
+            "Server could not take the request (Status: 429). The Branch servers are limiting requests, please try again shortly.",
+            assertShortLinkRow(429, true, 1, "The Branch servers are limiting requests, please try again shortly.").message
+        )
         respondWith(408)
-        assertShortLinkRow(408, true, 1, "The Branch servers timed out waiting for the request.")
+        assertEquals(
+            "Server could not take the request (Status: 408). The Branch servers timed out waiting for the request.",
+            assertShortLinkRow(408, true, 1, "The Branch servers timed out waiting for the request.").message
+        )
         respondWith(404)
-        assertShortLinkRow(BranchError.ERR_BRANCH_INVALID_REQUEST, false, 1, "The network request was invalid.")
+        assertEquals(
+            "Invalid request parameters (Status: 404). The network request was invalid.",
+            assertShortLinkRow(BranchError.ERR_BRANCH_INVALID_REQUEST, false, 1, "The network request was invalid.").message
+        )
     }
 
     @Test

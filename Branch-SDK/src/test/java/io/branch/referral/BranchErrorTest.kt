@@ -60,6 +60,24 @@ class BranchErrorTest {
     }
 
     @Test
+    fun contextWithoutEndPunctuationGetsAPeriod() {
+        val error = BranchError("Request exceeded timeout (30000ms) ", BranchError.ERR_BRANCH_REQ_TIMED_OUT)
+
+        assertEquals(
+            "Request exceeded timeout (30000ms). The request to the Branch servers timed out.",
+            error.message
+        )
+    }
+
+    @Test
+    fun contextEndingInPunctuationKeepsIt() {
+        for (context in listOf("Done.", "Why?", "Stop!", "Request:")) {
+            val error = BranchError(context, BranchError.ERR_OTHER)
+            assertEquals("$context Branch encountered an error.", error.message)
+        }
+    }
+
+    @Test
     fun emptyOrBlankContextGivesTableTextAlone() {
         for (context in listOf("", "   ", null)) {
             val error = BranchError(context, BranchError.ERR_OTHER)
