@@ -18,7 +18,7 @@ suspend fun BranchShortLinkBuilder.createLink(): String =
         val branch = Branch.getInstance()
             ?: throw BranchException(
                 BranchError(
-                    "Trouble creating a URL.",
+                    "createLink requires Branch.initialize to have run. Dropping the request.",
                     BranchError.ERR_BRANCH_NOT_INSTANTIATED
                 )
             )

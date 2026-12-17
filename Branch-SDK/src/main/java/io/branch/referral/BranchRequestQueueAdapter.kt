@@ -73,9 +73,9 @@ class BranchRequestQueueAdapter private constructor(context: Context) {
         
         // Check if tracking is disabled first (same as original logic)
         if (Branch.getInstance().trackingController.isTrackingDisabled && !request.prepareExecuteWithoutTracking()) {
-            val errMsg = "Requested operation cannot be completed since tracking is disabled [${request.requestPath_.getPath()}]"
+            val errMsg = "Request: ${request.requestPath_.getPath()}."
             BranchLogger.d(errMsg)
-            request.handleFailure(BranchError.ERR_BRANCH_TRACKING_DISABLED, errMsg)
+            request.handleFailure(RequestFailure.AttributionNone.code, errMsg)
             return
         }
         
@@ -140,7 +140,7 @@ class BranchRequestQueueAdapter private constructor(context: Context) {
             newQueue.enqueue(request)
         } catch (e: Exception) {
             BranchLogger.e("Failed to enqueue request: ${e.message}")
-            request.handleFailure(BranchError.ERR_OTHER, "Failed to enqueue request")
+            request.handleFailure(RequestFailure.Internal.code, "Failed to enqueue request")
         }
     }
     
@@ -269,9 +269,14 @@ class BranchRequestQueueAdapter private constructor(context: Context) {
     /** Clears the queue except RequestDeepLinks. A dropped open still answers its callback, with errorCode. */
     fun clear(errorCode: Int, reason: String) {
         BranchLogger.v("BranchRequestQueueAdapter.clear called")
+        val failure = when (errorCode) {
+            BranchError.ERR_BRANCH_TRACKING_DISABLED -> RequestFailure.AttributionNone
+            BranchError.ERR_OTHER -> RequestFailure.Internal
+            else -> RequestFailure.fromStatus(errorCode)
+        }
         for (request in newQueue.clear()) {
             if (request is RequestOpen) {
-                request.handleFailure(errorCode, reason)
+                request.handleFailure(failure.code, reason)
             }
         }
     }

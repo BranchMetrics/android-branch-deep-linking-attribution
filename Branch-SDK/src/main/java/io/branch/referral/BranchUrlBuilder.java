@@ -35,8 +35,6 @@ abstract class BranchUrlBuilder<T extends BranchUrlBuilder> {
     protected int duration_ = 0;
     /* An iterable collection of name associated with a deep link. */
     protected ArrayList<String> tags_;
-    /* Branch Instance */
-    protected Branch branchReferral_;
     /* Default to long url in case of link creation error*/
     private boolean defaultToLongUrl_ = true;
     /* Application context. */
@@ -52,7 +50,6 @@ abstract class BranchUrlBuilder<T extends BranchUrlBuilder> {
      * @param context A {@link Context} from which this call was made.
      */
     protected BranchUrlBuilder(Context context) {
-        branchReferral_ = Branch.getInstance();
         context_ = context.getApplicationContext();
     }
 
@@ -121,18 +118,20 @@ abstract class BranchUrlBuilder<T extends BranchUrlBuilder> {
 
     protected String getUrl() {
         String shortUrl = null;
-        if (branchReferral_ != null) {
-            shortUrl = branchReferral_.generateShortLinkInternal(createUrlRequest(null, false));
+        Branch branch = Branch.getInstance();
+        if (branch != null) {
+            shortUrl = branch.generateShortLinkInternal(createUrlRequest(null, false));
         }
         return shortUrl;
     }
 
     protected void generateUrlInternal(Branch.BranchLinkCreateListener callback) {
-        if (branchReferral_ != null) {
-            branchReferral_.generateShortLinkInternal(createUrlRequest(callback, true));
+        Branch branch = Branch.getInstance();
+        if (branch != null) {
+            branch.generateShortLinkInternal(createUrlRequest(callback, true));
         } else {
             if (callback != null) {
-                callback.onLinkCreate(null, new BranchError("session has not been initialized", BranchError.ERR_NO_SESSION));
+                callback.onLinkCreate(null, new BranchError("generateShortUrl requires Branch.initialize to have run. Dropping the request.", BranchError.ERR_BRANCH_NOT_INSTANTIATED));
             }
             BranchLogger.w("Warning: User session has not been initialized");
         }

@@ -194,7 +194,7 @@ class BranchRequestQueue private constructor(private val context: Context) {
                 processingTrigger.send(Unit)
             } catch (e: Exception) {
                 BranchLogger.e("Failed to trigger processing: ${e.message}")
-                request.handleFailure(BranchError.ERR_OTHER, "Failed to trigger processing")
+                fail(request, RequestFailure.Internal, "Failed to trigger processing")
             }
         }
     }
@@ -288,7 +288,7 @@ class BranchRequestQueue private constructor(private val context: Context) {
                         processingTrigger.send(Unit)
                     } else {
                         BranchLogger.v("Handling failure for request without session")
-                        request.handleFailure(BranchError.ERR_NO_SESSION, "Request has no session")
+                        fail(request, RequestFailure.NoSession, "Request has no session")
                     }
                 }
                 else -> {
@@ -301,7 +301,7 @@ class BranchRequestQueue private constructor(private val context: Context) {
             }
         } catch (e: Exception) {
             BranchLogger.e("Error processing request $request: ${e.message}")
-            request.handleFailure(BranchError.ERR_OTHER, "Request processing failed: ${e.message}")
+            fail(request, RequestFailure.Internal, "Request processing failed: ${e.message}")
         } finally {
             activeRequests.remove(requestId)
             networkCount.decrementAndGet()
@@ -404,12 +404,12 @@ class BranchRequestQueue private constructor(private val context: Context) {
         // never attribute its failure to the retry limit.
         // EMT-3869: report a timeout-specific error for the timeout arm so callers can tell a
         // process-lock-wait timeout apart from a genuinely missing session.
-        val (errorCode, errorMessage) = when {
+        val (failure, errorMessage) = when {
             !isWaitingOnLock && retryInfo.hasExceededRetryLimit(MAX_RETRY_ATTEMPTS) ->
-                BranchError.ERR_NO_SESSION to "Request exceeded maximum retry attempts (${MAX_RETRY_ATTEMPTS})"
+                RequestFailure.NoSession to "Request exceeded maximum retry attempts (${MAX_RETRY_ATTEMPTS})"
             retryInfo.hasExceededTimeout(REQUEST_TIMEOUT_MS) ->
-                BranchError.ERR_BRANCH_REQ_TIMED_OUT to "Request exceeded timeout (${REQUEST_TIMEOUT_MS}ms)"
-            else -> BranchError.ERR_NO_SESSION to "Request failed unknown reason"
+                RequestFailure.LockWaitTimeout to "Request exceeded timeout (${REQUEST_TIMEOUT_MS}ms)"
+            else -> RequestFailure.NoSession to "Request failed unknown reason"
         }
 
         BranchLogger.v("$errorMessage for request: ${request::class.simpleName}")
@@ -418,9 +418,16 @@ class BranchRequestQueue private constructor(private val context: Context) {
         requestRetryInfo.remove(requestId)
 
         // Fail the request
-        request.handleFailure(errorCode, errorMessage)
+        fail(request, failure, errorMessage)
     }
     
+    /**
+     * Fail a request with the code picked by its [RequestFailure]
+     */
+    private fun fail(request: ServerRequest, failure: RequestFailure, reason: String) {
+        request.handleFailure(failure.code, reason)
+    }
+
     /**
      * Execute the actual network request using appropriate dispatcher
      */
@@ -445,9 +452,8 @@ class BranchRequestQueue private constructor(private val context: Context) {
             // Check if tracking is disabled
             val branch = Branch.getInstance()
             if (branch.trackingController.isTrackingDisabled && !request.prepareExecuteWithoutTracking()) {
-                val response = ServerResponse(request.requestPath, BranchError.ERR_BRANCH_TRACKING_DISABLED, "", "Tracking is disabled")
-                BranchLogger.v("Tracking is disabled, handling response")
-                handleResponse(request, response)
+                BranchLogger.v("The attribution level is NONE, handling response")
+                fail(request, RequestFailure.AttributionNone, "")
                 return@withContext
             }
 
@@ -488,7 +494,7 @@ class BranchRequestQueue private constructor(private val context: Context) {
         } catch (e: Exception) {
             BranchLogger.e("Network request failed: ${e.message}")
             withContext(Dispatchers.Main) {
-                request.handleFailure(BranchError.ERR_OTHER, "Network request failed: ${e.message}")
+                fail(request, RequestFailure.Internal, "Network request failed: ${e.message}")
             }
         }
     }
@@ -501,7 +507,7 @@ class BranchRequestQueue private constructor(private val context: Context) {
         
         if (response == null) {
             BranchLogger.v("Response is null, handling failure")
-            request.handleFailure(BranchError.ERR_OTHER, "Null response")
+            fail(request, RequestFailure.Internal, "Null response")
             return
         }
         
@@ -536,12 +542,12 @@ class BranchRequestQueue private constructor(private val context: Context) {
                     }
                 } catch (e: Exception) {
                     BranchLogger.e("Error in onRequestSucceeded: ${e.message}")
-                    request.handleFailure(BranchError.ERR_OTHER, "Success handler failed")
+                    fail(request, RequestFailure.Internal, "Success handler failed")
                 }
             }
             else -> {
                 BranchLogger.v("Response failed with status: ${response.statusCode}")
-                request.handleFailure(response.statusCode, response.failReason ?: "Request failed")
+                fail(request, RequestFailure.fromStatus(response.statusCode), response.failReason ?: "Request failed")
             }
         }
     }
@@ -675,7 +681,7 @@ class BranchRequestQueue private constructor(private val context: Context) {
         try {
             val branch = Branch.getInstance()
             if (branch.trackingController.isTrackingDisabled) {
-                BranchLogger.v("Tracking is disabled, skipping token processing")
+                BranchLogger.v("The attribution level is NONE, skipping token processing")
                 return
             }
             

@@ -705,7 +705,7 @@ public class Branch {
      * Clears all pending requests in the queue
      */
     void clearPendingRequests() {
-        requestQueue_.clear(BranchError.ERR_BRANCH_TRACKING_DISABLED, "Tracking is disabled");
+        requestQueue_.clear(BranchError.ERR_BRANCH_TRACKING_DISABLED, "");
     }
     
     /**
@@ -2456,13 +2456,6 @@ public class Branch {
 
     private void requestLaunchDeepLinkData(@Nullable Uri uri, @Nullable Activity activity, @Nullable BranchReferralInitListener callback) {
         BranchLogger.d("requestDeepLinkData called for URI: " + uri);
-        if (requestQueue_ == null) {
-            BranchLogger.e("RequestDeepLink failed: requestQueue_ is null");
-            if (callback != null) {
-                callback.onInitFinished(null, new BranchError("SDK not initialized", BranchError.ERR_BRANCH_NOT_INSTANTIATED));
-            }
-            return;
-        }
         RequestDeepLink request = new RequestDeepLink(context_, callback, false);
         readLaunchLink(uri, activity, request);
         enqueueLaunchRequest(request);

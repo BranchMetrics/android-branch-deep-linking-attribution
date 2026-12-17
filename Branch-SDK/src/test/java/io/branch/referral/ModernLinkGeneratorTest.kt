@@ -16,6 +16,7 @@ import java.net.HttpURLConnection
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -316,8 +317,196 @@ class ModernLinkGeneratorTest {
         // The important thing is that cache is cleared
     }
     
+    @Test
+    fun `async failures with a negative status pass the code through`() {
+        val codes = listOf(
+            BranchError.ERR_BRANCH_REQ_TIMED_OUT,
+            BranchError.ERR_BRANCH_NO_CONNECTIVITY,
+            BranchError.ERR_BRANCH_KEY_INVALID,
+            BranchError.ERR_BRANCH_TASK_TIMEOUT,
+            BranchError.ERR_OTHER,
+            BranchError.ERR_BRANCH_DNS_BLOCKED,
+            BranchError.ERR_BRANCH_VPN_BLOCKED
+        )
+        for (code in codes) {
+            val error = asyncError(statusResponse(code))
+            assertEquals("status $code", code, error.errorCode)
+            assertEquals("status $code", BranchError("", code).isRetryable, error.isRetryable)
+        }
+    }
+
+    @Test
+    fun `async 408 and 429 keep the status and are retryable`() {
+        for (status in listOf(408, 429)) {
+            val error = asyncError(statusResponse(status))
+            assertEquals(status, error.errorCode)
+            assertTrue("status $status", error.isRetryable)
+        }
+    }
+
+    @Test
+    fun `async other 4xx and unexpected statuses stay invalid request`() {
+        for (status in listOf(400, 404, 201)) {
+            val error = asyncError(statusResponse(status))
+            assertEquals("status $status", BranchError.ERR_BRANCH_INVALID_REQUEST, error.errorCode)
+            assertFalse(error.isRetryable)
+        }
+    }
+
+    @Test
+    fun `async 409 and 5xx keep their mapping`() {
+        assertEquals(BranchError.ERR_BRANCH_RESOURCE_CONFLICT, asyncError(statusResponse(409)).errorCode)
+        for (status in listOf(500, 503)) {
+            val error = asyncError(statusResponse(status))
+            assertEquals(BranchError.ERR_BRANCH_UNABLE_TO_REACH_SERVERS, error.errorCode)
+            assertTrue(error.isRetryable)
+        }
+    }
+
+    @Test
+    fun `async runtime exception from the network call is ERR_OTHER`() {
+        `when`(mockBranchRemoteInterface.make_restful_post(any(), any(), any(), any()))
+            .thenThrow(RuntimeException("boom"))
+
+        val error = awaitAsyncError(linkGenerator)
+
+        assertEquals(BranchError.ERR_OTHER, error.errorCode)
+        assertFalse(error.isRetryable)
+    }
+
+    @Test
+    fun `async cut-off reports a timeout without waiting for the network call, and caches a late link`() {
+        val release = CountDownLatch(1)
+        val returned = CountDownLatch(1)
+        `when`(mockBranchRemoteInterface.make_restful_post(any(), any(), any(), any()))
+            .thenAnswer {
+                release.await(10, TimeUnit.SECONDS)
+                returned.countDown()
+                createSuccessResponse("https://test.app.link/late")
+            }
+        val generator = realTimeGenerator(timeoutMs = 200L)
+        try {
+            val start = System.nanoTime()
+            val error = awaitAsyncError(generator)
+            val elapsedMs = (System.nanoTime() - start) / 1_000_000
+
+            assertEquals(BranchError.ERR_BRANCH_REQ_TIMED_OUT, error.errorCode)
+            assertTrue(error.isRetryable)
+            assertTrue("callback took ${elapsedMs}ms", elapsedMs < 2_000)
+            assertEquals("the network call is still blocked", 1L, release.count)
+
+            release.countDown()
+            assertTrue(returned.await(5, TimeUnit.SECONDS))
+            awaitCacheSize(generator, 1)
+
+            val second = runBlocking { generator.generateShortLink(mockBranchLinkData) }
+            assertEquals("https://test.app.link/late", second.getOrNull())
+            verify(mockBranchRemoteInterface, times(1)).make_restful_post(any(), any(), any(), any())
+        } finally {
+            release.countDown()
+            generator.shutdown()
+        }
+    }
+
+    @Test
+    fun `async cut-off drops a late failure`() {
+        val release = CountDownLatch(1)
+        val returned = CountDownLatch(1)
+        `when`(mockBranchRemoteInterface.make_restful_post(any(), any(), any(), any()))
+            .thenAnswer {
+                release.await(10, TimeUnit.SECONDS)
+                returned.countDown()
+                statusResponse(500)
+            }
+        val generator = realTimeGenerator(timeoutMs = 200L)
+        try {
+            val callbacks = java.util.concurrent.atomic.AtomicInteger()
+            val first = CountDownLatch(1)
+            generator.generateShortLinkAsync(mockBranchLinkData) { _, _ ->
+                callbacks.incrementAndGet()
+                first.countDown()
+            }
+            assertTrue(first.await(5, TimeUnit.SECONDS))
+
+            release.countDown()
+            assertTrue(returned.await(5, TimeUnit.SECONDS))
+            Thread.sleep(200)
+
+            assertEquals(1, callbacks.get())
+            assertEquals(0, generator.getCacheSize())
+        } finally {
+            release.countDown()
+            generator.shutdown()
+        }
+    }
+
+    @Test
+    fun `sync cut-off returns the long URL or null while the network call is blocked`() {
+        val release = CountDownLatch(1)
+        `when`(mockBranchRemoteInterface.make_restful_post(any(), any(), any(), any()))
+            .thenAnswer {
+                release.await(10, TimeUnit.SECONDS)
+                createSuccessResponse("https://test.app.link/late")
+            }
+        val generator = realTimeGenerator(timeoutMs = 10_000L)
+        try {
+            // The sync bridge waits timeout + 2000ms, so a timeout of 0 gives a 2s cut-off.
+            for ((defaultToLongUrl, expected) in listOf(true to "https://example.com/long", false to null)) {
+                val start = System.nanoTime()
+                val url = generator.generateShortLinkSync(mockBranchLinkData, defaultToLongUrl, "https://example.com/long", 0)
+                val elapsedMs = (System.nanoTime() - start) / 1_000_000
+
+                assertEquals(expected, url)
+                assertTrue("sync call took ${elapsedMs}ms", elapsedMs < 4_000)
+                assertEquals("the network call is still blocked", 1L, release.count)
+            }
+        } finally {
+            release.countDown()
+            generator.shutdown()
+        }
+    }
+
     // HELPER METHODS
-    
+
+    private fun realTimeGenerator(timeoutMs: Long) = ModernLinkGenerator(
+        context = mockContext,
+        branchRemoteInterface = mockBranchRemoteInterface,
+        prefHelper = mockPrefHelper,
+        scope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
+        defaultTimeoutMs = timeoutMs
+    )
+
+    private fun statusResponse(status: Int): ServerResponse {
+        val response = ServerResponse("test", status, "req-123", "status $status")
+        response.setPost(JSONObject())
+        return response
+    }
+
+    private fun asyncError(response: ServerResponse): BranchError {
+        `when`(mockBranchRemoteInterface.make_restful_post(any(), any(), any(), any()))
+            .thenReturn(response)
+        return awaitAsyncError(linkGenerator)
+    }
+
+    private fun awaitAsyncError(generator: ModernLinkGenerator): BranchError {
+        val delivered = CountDownLatch(1)
+        var received: BranchError? = null
+        generator.generateShortLinkAsync(mockBranchLinkData) { _, error ->
+            received = error
+            delivered.countDown()
+        }
+        assertTrue("the callback never fired", delivered.await(5, TimeUnit.SECONDS))
+        return received ?: throw AssertionError("expected an error")
+    }
+
+    private fun awaitCacheSize(generator: ModernLinkGenerator, size: Int) {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (generator.getCacheSize() != size && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+        }
+        assertEquals(size, generator.getCacheSize())
+    }
+
     private fun createSuccessResponse(url: String): ServerResponse {
         val jsonResponse = JSONObject().apply {
             put("url", url)

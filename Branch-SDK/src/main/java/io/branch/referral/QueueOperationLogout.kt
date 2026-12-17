@@ -56,8 +56,8 @@ class QueueOperationLogout(
         if (callback_ != null) {
             v("QueueOperationLogout handleFailure $this")
             val currentIdentity = prefHelper_.userAlias
-            val error = BranchError("Error in logout method. Current identity value: $currentIdentity $causeMsg", -1)
-            callback_!!.onLogoutFinished(true, error)
+            val error = RequestFailure.Internal.toBranchError("Error in logout method. Current identity value: $currentIdentity $causeMsg")
+            callback_!!.onLogoutFinished(false, error)
         }
     }
 
