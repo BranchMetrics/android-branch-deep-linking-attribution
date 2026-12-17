@@ -7,6 +7,7 @@ import static io.branch.referral.util.DependencyUtilsKt.billingGooglePlayClass;
 import static io.branch.referral.util.DependencyUtilsKt.classExists;
 
 import android.app.Activity;
+import android.app.Application;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
@@ -243,6 +244,9 @@ public class Branch {
     
     /* The current activity instance for the application.*/
     WeakReference<Activity> currentActivityReference_;
+
+    // Null when initialize got a context without an Application.
+    @Nullable BranchLaunchScreenObserver launchScreenObserver_;
     
     /* Key for Auto Deep link param. The activities which need to automatically deep linked should define in this in the activity metadata. */
     private static final String AUTO_DEEP_LINK_KEY = "io.branch.sdk.auto_link_keys";
@@ -282,6 +286,8 @@ public class Branch {
     private final Object heldOpenLock_ = new Object();
     private final ArrayDeque<KeptOpen> keptOpens_ = new ArrayDeque<>();
     private final List<BranchReferralInitListener> openWaiters_ = new ArrayList<>();
+    // Under heldOpenLock_: the process backgrounds so far. A call's visit is this count when it was made.
+    private int visit_;
     // Set when a background could not clear the saved launch link because a launch request was still in the queue.
     volatile boolean launchLinkClearOwed_;
     // Set by BranchConfiguration.setAutomaticOpenEvents.
@@ -393,6 +399,11 @@ public class Branch {
             BranchProcessLifecycleObserver.register(branchReferral_);
         } catch (Exception | LinkageError e) {
             BranchLogger.w("Could not register the process lifecycle observer: " + e);
+        }
+        if (context.getApplicationContext() instanceof Application) {
+            branchReferral_.launchScreenObserver_ = new BranchLaunchScreenObserver();
+            ((Application) context.getApplicationContext())
+                    .registerActivityLifecycleCallbacks(branchReferral_.launchScreenObserver_);
         }
 
         logInitializeComplete(branchReferral_, config);
@@ -545,6 +556,11 @@ public class Branch {
             }
         } catch (Exception | LinkageError e) {
             BranchLogger.w("Could not unregister the process lifecycle observer: " + e);
+        }
+        if (branchReferral_ != null && branchReferral_.launchScreenObserver_ != null
+                && branchReferral_.context_ instanceof Application) {
+            ((Application) branchReferral_.context_)
+                    .unregisterActivityLifecycleCallbacks(branchReferral_.launchScreenObserver_);
         }
 
         BranchRequestQueueAdapter.shutDown();
@@ -733,8 +749,10 @@ public class Branch {
     }
     
     private boolean isIntentParamsAlreadyConsumed(Activity activity) {
+        // Or the intent of a screen Android rebuilt, whose first call took it as read.
         boolean result = activity != null && activity.getIntent() != null &&
-                activity.getIntent().getBooleanExtra(Defines.IntentKeys.BranchLinkUsed.getKey(), false);
+                (activity.getIntent().getBooleanExtra(Defines.IntentKeys.BranchLinkUsed.getKey(), false)
+                        || (launchScreenObserver_ != null && launchScreenObserver_.isTakenRebuildIntent(activity.getIntent())));
         BranchLogger.v("isIntentParamsAlreadyConsumed " + result);
         return result;
     }
@@ -1581,7 +1599,8 @@ public class Branch {
 
     private boolean extractClickID(Uri data, Activity activity) {
         try {
-            if (data == null || !data.isHierarchical()) return false;
+            // An intent read before has no click id left, except Android's copy of a rebuilt screen's intent.
+            if (data == null || !data.isHierarchical() || isIntentParamsAlreadyConsumed(activity)) return false;
 
             String linkClickID = data.getQueryParameter(Defines.Jsonkey.LinkClickID.getKey());
             if (linkClickID == null) return false;
@@ -1771,6 +1790,10 @@ public class Branch {
         boolean owed;
         // The callback of the sendOpen calls that asked for it while it could not be sent, or null.
         @Nullable BranchReferralInitListener callback;
+        // Another call's open credits its launch, so it sends no link_data.
+        boolean sendsNoLink;
+        // The visit of its call (RequestDeepLink.visit): a call in a later visit doesn't leave its link to it or fold into it.
+        int visit;
 
         KeptOpen(@Nullable JSONObject response, @Nullable JSONObject launchLink, boolean readsNeeded) {
             this.response = response;
@@ -1780,7 +1803,7 @@ public class Branch {
     }
 
     private void sendOpenRequest(@NonNull KeptOpen open) {
-        RequestOpen request = new RequestOpen(context_, open.callback, false, open.response, open.launchLink);
+        RequestOpen request = new RequestOpen(context_, open.callback, false, open.response, open.launchLink, open.sendsNoLink);
         if (open.readsNeeded) {
             enqueueLaunchRequest(request);
         } else {
@@ -1873,8 +1896,15 @@ public class Branch {
         }
     }
 
-    /** With setAutomaticOpenEvents(false), sends the opens the app hasn't sent. Called at a process background. */
+    /**
+     * Ends the visit and, with setAutomaticOpenEvents(false), sends the opens the app hasn't sent. Called at a
+     * process background.
+     */
     void sendOpenAtBackground() {
+        int endedVisit;
+        synchronized (heldOpenLock_) {
+            endedVisit = visit_++;
+        }
         if (automaticOpenEvents_) {
             return;
         }
@@ -1892,6 +1922,7 @@ public class Branch {
             for (int i = openWaiters_.size() - waiting.size(); i > 0; i--) {
                 KeptOpen open = new KeptOpen(null, new JSONObject(), true);
                 open.owed = true;
+                open.visit = endedVisit;
                 open.callback = openWaiters_.remove(0);
                 keptOpens_.add(open);
             }
@@ -1922,7 +1953,6 @@ public class Branch {
 
     /** Sends or keeps the open after request's /v3/deeplink response, which is null after a failure. */
     void sendOpenAfterDeepLink(@NonNull RequestDeepLink request, @Nullable JSONObject response) {
-        boolean openPending = false;
         KeptOpen open;
         // Checked under the lock: opt-in saves the level before sendHeldOpen takes it, so an open
         // either sees attribution on here or is already held when sendHeldOpen runs.
@@ -1931,7 +1961,21 @@ public class Branch {
             BranchLogger.d("sendOpenAfterDeepLink BranchAttributionLevel: " + prefHelper_.getConsumerProtectionAttributionLevel());
             boolean off = isAttributionOff();
             open = new KeptOpen(response, request.launchLinkForOpen(), off);
+            open.sendsNoLink = request.getSendsNoLink();
+            open.visit = request.visit;
             if (off) {
+                // A call that sends no link leaves the held open, which is the earlier call's and credits the
+                // launch, and only adds its own sendOpen to it. A held open from an earlier visit is replaced
+                // instead, as below.
+                KeptOpen held = keptOpens_.peekLast();
+                if (open.sendsNoLink && held != null && held.visit == open.visit) {
+                    held.owed |= request.sendOpenWhenAnswered;
+                    if (!openWaiters_.isEmpty()) {
+                        held.callback = bothCallbacks(held.callback, openWaiters_.remove(0));
+                    }
+                    BranchLogger.v("sendOpenAfterDeepLink: this call sent no link, so the held open stays");
+                    return;
+                }
                 // While attribution is off, only the newest response's open is held. It answers the
                 // sendOpen calls of the opens it replaces, and the oldest sendOpen still waiting.
                 open.owed = request.sendOpenWhenAnswered;
@@ -1947,7 +1991,6 @@ public class Branch {
                 return;
             }
             if (automaticOpenEvents_) {
-                openPending = requestQueue_.containsOpen();
                 open.callback = takeAllOpenWaiters();
             } else if (!openWaiters_.isEmpty()) {
                 open.callback = openWaiters_.remove(0);
@@ -1956,14 +1999,6 @@ public class Branch {
                 BranchLogger.d("sendOpen kept until the app calls sendOpen");
                 return;
             }
-        }
-        if (openPending) {
-            BranchLogger.d("sendOpen skipped: an open is already pending");
-            // Only says an open was already queued, not that one was sent.
-            if (open.callback != null) {
-                open.callback.onInitFinished(null, null);
-            }
-            return;
         }
         sendOpenRequest(open);
     }
@@ -2228,8 +2263,11 @@ public class Branch {
         requestLaunchDeepLinkData(intent == null ? null : intent.getData(), activity, callback);
     }
 
-    /** Saves the launch link and, with an Activity, its intent's context, and keeps them on request. */
+    /** Saves the launch link and, with an Activity, its intent's context, and keeps them and the call's visit on request. */
     void readLaunchLink(@Nullable Uri uri, @Nullable Activity activity, @NonNull RequestDeepLink request) {
+        synchronized (heldOpenLock_) {
+            request.visit = visit_;
+        }
         // Not while an earlier launch's request still waits to send: on a first install it reads the
         // install referrer's link_identifier from prefs at send time.
         if (launchLinkClearOwed_ && (requestQueue_ == null || !requestQueue_.containsDeepLinkOrOpen())) {
@@ -2239,15 +2277,85 @@ public class Branch {
         if (activity != null) {
             currentActivityReference_ = new WeakReference<>(activity);
         }
-        if (uri != null || activity != null) {
+        boolean earlierCallSendsLink = earlierCallSendsLaunchLink();
+        boolean readsNoNewLink = false;
+        // Android rebuilt the screen whose link this call carries, after it was read: not a new tap.
+        if (launchScreenObserver_ != null && launchScreenObserver_.takeRebuildCall(uri)) {
+            BranchLogger.v("readLaunchLink: " + uri + " is the link of a screen Android rebuilt, not a new tap");
+            readsNoNewLink = true;
+        } else if (earlierCallSendsLink && (carriesNoLaunchLink(uri, activity) || isSavedUriCallLink(uri, activity))) {
+            // A call with no link, or a Uri call with the saved link, while an earlier call still sends the saved
+            // link: another call for the same launch, as from a second lifecycle method, a rotation or a splash
+            // screen. Neither has an intent marked read to tell it by. Reading it would clear the saved link,
+            // which the install referrer may have set.
+            BranchLogger.v("readLaunchLink: an earlier call for this launch still sends its link");
+            readsNoNewLink = true;
+        } else if (uri != null || activity != null) {
             // Only this launch's link: readAndStripParam saves just the fields it finds. An intent read
-            // before, as after a rotation, yields none, so it keeps the link saved when it was read.
-            if (!isIntentParamsAlreadyConsumed(activity)) {
+            // before, as after a rotation, yields none.
+            readsNoNewLink = isIntentParamsAlreadyConsumed(activity);
+            if (!readsNoNewLink) {
                 prefHelper_.clearLaunchLink();
             }
             readAndStripParam(uri, activity);
+            if (launchScreenObserver_ != null) {
+                launchScreenObserver_.linkRead(uri, activity);
+            }
         }
-        request.keepLaunchLink();
+        if (readsNoNewLink && earlierCallSendsLink) {
+            BranchLogger.v("readLaunchLink: an earlier call still sends the saved link, so this one sends none");
+            request.keepNoLaunchLink();
+        } else {
+            // Also with no new link: the call that read the saved one may have been cancelled before sending it.
+            request.keepLaunchLink();
+        }
+    }
+
+    // Whether reading the call's link would save nothing: no Uri, and no push link in the screen's intent.
+    private boolean carriesNoLaunchLink(@Nullable Uri uri, @Nullable Activity activity) {
+        if (uri != null) {
+            return false;
+        }
+        Intent intent = activity == null ? null : activity.getIntent();
+        Bundle extras = intent == null ? null : intent.getExtras();
+        if (extras == null) {
+            return true;
+        }
+        try {
+            Object pushLink = extras.get(Defines.IntentKeys.BranchURI.getKey());
+            return pushLink == null || TextUtils.isEmpty(pushLink.toString());
+        } catch (Exception e) {
+            BranchLogger.d(e.getMessage());
+            return true;
+        }
+    }
+
+    // Whether a Uri call's link is the saved External_Intent_URI, which every clear of the saved link clears.
+    private boolean isSavedUriCallLink(@Nullable Uri uri, @Nullable Activity activity) {
+        if (uri == null || activity != null) {
+            return false;
+        }
+        String strippedUrl = UniversalResourceAnalyser.getInstance(context_).getStrippedURL(uri.toString());
+        return strippedUrl != null && strippedUrl.equals(prefHelper_.getExternalIntentUri());
+    }
+
+    // Whether an earlier call's request, which sends the saved launch link, is queued or executing, or its
+    // open is kept for sendOpen or held while attribution is off. Also while attribution is off: the level
+    // can change before either response, and the held open then stays the earlier call's. A request from an
+    // earlier visit counts while it waits, because the saved link it sends isn't cleared until it finishes
+    // (launchLinkClearOwed_); its open doesn't, once it is kept.
+    private boolean earlierCallSendsLaunchLink() {
+        synchronized (heldOpenLock_) {
+            if (requestQueue_ != null && requestQueue_.containsDeepLinkOrOpen()) {
+                return true;
+            }
+            for (KeptOpen open : keptOpens_) {
+                if (open.visit == visit_) {
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 
     /**
@@ -2336,8 +2444,7 @@ public class Branch {
     /**
      * Public API to manually request deep link data for a specific URI.
      * This is coroutine-friendly when called within a LifecycleScope or specialized dispatcher.
-     * Each call also sends one open event, unless one is already waiting to be sent;
-     * while attribution is off, it is sent when the user opts in.
+     * Each call also sends one open event; while attribution is off, it is sent when the user opts in.
      * With {@code setAutomaticOpenEvents(false)}, the app sends it with {@link #sendOpen}.
      * @param uri The URI (App Link or Scheme) to resolve, or null to look up a deferred deep link;
      *            from Java, pass {@code (Uri) null}.

@@ -23,7 +23,7 @@ Code spans several `io/branch/*` packages, not just `referral/`.
   - `referral/validators/`, `referral/QRCode/`
   - `referral/modernization/` `BranchApiPreservationManager.kt`, `registry/PublicApiRegistry.kt`, `wrappers/PreservedBranchApi.kt` and `LegacyBranchWrapper.kt` (legacy API shims), `core/ModernBranchCore.kt` (the new reactive session entry point), `adapters/CallbackAdapterRegistry.kt`, `analytics/ApiUsageAnalytics.kt`
 - **`coroutines/`** async fetch entry points (`AdvertisingIds`, `DeviceSignals`, `InstallReferrers`)
-- **`observers/`** (a directory under `io.branch`, but the classes declare `package io.branch.referral`) `BranchProcessLifecycleObserver.kt`, process-level background detection that clears `sessionParams` and the saved launch link; with `setAutomaticOpenEvents(false)` it first sends the open the app hasn't sent
+- **`observers/`** (a directory under `io.branch`, but the classes declare `package io.branch.referral`) `BranchProcessLifecycleObserver.kt`, process-level background detection that clears `sessionParams` and the saved launch link; with `setAutomaticOpenEvents(false)` it first sends the open the app hasn't sent. `BranchLaunchScreenObserver.kt`, per-screen callbacks that mark a screen's saved state once its link is read, so `readLaunchLink` reads nothing for the first call from a screen Android rebuilt
 - **`indexing/`** `BranchUniversalObject`, the BUO content model
 - **`data/`** `InstallReferrerResult`
 - **`interfaces/`** public callback interfaces, for example `IBranchLoggingCallbacks`

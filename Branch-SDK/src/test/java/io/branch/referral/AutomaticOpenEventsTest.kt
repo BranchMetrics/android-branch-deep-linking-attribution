@@ -264,8 +264,9 @@ class AutomaticOpenEventsTest : BranchTestBase() {
         sendOpen()
         sendOpen()
 
-        assertEquals(linkA.toString(), remote.deepLinks()[1].optString("android_app_link_url"))
-        assertOpens(linkA, linkA)
+        // The first call's open still credits the link, so the second call sends none.
+        assertFalse(remote.deepLinks()[1].has("android_app_link_url"))
+        assertOpens(linkA, null)
     }
 
     @Test
