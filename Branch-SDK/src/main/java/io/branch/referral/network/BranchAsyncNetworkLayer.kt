@@ -1,11 +1,18 @@
 package io.branch.referral.network
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.TrafficStats
+import android.os.Build
 import android.os.NetworkOnMainThreadException
 import android.util.Base64
 import androidx.annotation.NonNull
+import androidx.annotation.RequiresApi
 import com.google.android.gms.common.util.Strings
 import io.branch.referral.Branch
 import io.branch.referral.BranchError
@@ -16,10 +23,17 @@ import kotlinx.coroutines.*
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.*
+import java.net.ConnectException
+import java.net.InetAddress
+import java.net.MalformedURLException
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownServiceException
+import java.security.cert.CertPathValidatorException
+import java.security.cert.CertificateException
 import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLPeerUnverifiedException
 import kotlin.math.min
 import kotlin.math.pow
 
@@ -34,10 +48,30 @@ import kotlin.math.pow
  * - Thread pool efficiency by not blocking threads during retries
  * - Configurable timeout and retry policies
  */
-class BranchAsyncNetworkLayer(
+class BranchAsyncNetworkLayer internal constructor(
     @NonNull private val branch: Branch,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope: CoroutineScope,
+    private val openConnection: (URL) -> HttpsURLConnection,
+    private val resolveHost: (String) -> Array<InetAddress>,
+    private val activeNetworkCapabilities: () -> NetworkCapabilities?
 ) {
+
+    constructor(
+        @NonNull branch: Branch,
+        scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    ) : this(
+        branch,
+        scope,
+        { url -> url.openConnection() as HttpsURLConnection },
+        { host -> InetAddress.getAllByName(host) },
+        {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                getActiveNetworkCapabilities(branch.applicationContext)
+            } else {
+                null
+            }
+        }
+    )
 
     companion object {
         private const val THREAD_TAG_POST = 102
@@ -47,6 +81,16 @@ class BranchAsyncNetworkLayer(
         private const val MAX_DELAY_MS = 30000L // 30 seconds max delay
         private const val BACKOFF_MULTIPLIER = 2.0
         private const val JITTER_FACTOR = 0.1 // 10% jitter
+
+        private val IP_LITERAL = Regex("^[0-9.]+$")
+
+        @RequiresApi(Build.VERSION_CODES.M)
+        @Suppress("MissingPermission")
+        private fun getActiveNetworkCapabilities(context: Context): NetworkCapabilities? {
+            val connectivityManager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return null
+            return connectivityManager.getNetworkCapabilities(connectivityManager.activeNetwork)
+        }
     }
 
     private val prefHelper: PrefHelper = PrefHelper.getInstance(branch.applicationContext)
@@ -65,7 +109,7 @@ class BranchAsyncNetworkLayer(
         return withContext(Dispatchers.IO) {
             val startTime = System.currentTimeMillis()
             try {
-                val result = executeWithRetry { retryNumber ->
+                val result = executeWithRetry(url) { retryNumber ->
                     performGetRequest(url, retryNumber)
                 }
                 val duration = System.currentTimeMillis() - startTime
@@ -101,7 +145,7 @@ class BranchAsyncNetworkLayer(
         return withContext(Dispatchers.IO) {
             val startTime = System.currentTimeMillis()
             try {
-                val result = executeWithRetry { retryNumber ->
+                val result = executeWithRetry(url) { retryNumber ->
                     performPostRequest(url, payload, retryNumber)
                 }
                 val duration = System.currentTimeMillis() - startTime
@@ -119,6 +163,7 @@ class BranchAsyncNetworkLayer(
      * Generic retry mechanism with exponential backoff and proper cancellation support.
      */
     private suspend fun executeWithRetry(
+        url: String,
         operation: suspend (retryNumber: Int) -> BranchRemoteInterface.BranchResponse
     ): BranchRemoteInterface.BranchResponse {
         var retryNumber = 0
@@ -147,7 +192,8 @@ class BranchAsyncNetworkLayer(
                 BranchLogger.i("BranchAsyncNetworkLayer: Network request cancelled via coroutine cancellation")
                 throw e
             } catch (e: Exception) {
-                if (shouldRetryOnException(e, retryNumber)) {
+                val remoteException = convertToBranchRemoteException(e, url)
+                if (shouldRetryOnException(e, remoteException.branchErrorCode, retryNumber)) {
                     val delay = calculateRetryDelay(retryNumber)
                     BranchLogger.w("BranchAsyncNetworkLayer: Exception occurred (${e.javaClass.simpleName}), retrying #$retryNumber after ${delay}ms coroutine delay: ${e.message}")
 
@@ -158,8 +204,7 @@ class BranchAsyncNetworkLayer(
                 }
 
                 BranchLogger.e("BranchAsyncNetworkLayer: Request failed permanently after $retryNumber attempts: ${e.message}")
-                // Convert to appropriate BranchRemoteException
-                throw convertToBranchRemoteException(e)
+                throw remoteException
             }
         }
 
@@ -195,9 +240,12 @@ class BranchAsyncNetworkLayer(
     }
 
     /**
-     * Determines if we should retry based on exception type.
+     * Determines if we should retry based on exception type. A detected blocker is never retried.
      */
-    private fun shouldRetryOnException(exception: Exception, retryNumber: Int): Boolean {
+    private fun shouldRetryOnException(exception: Exception, errorCode: Int, retryNumber: Int): Boolean {
+        if (errorCode == BranchError.ERR_BRANCH_DNS_BLOCKED || errorCode == BranchError.ERR_BRANCH_VPN_BLOCKED) {
+            return false
+        }
         return when (exception) {
             is SocketTimeoutException,
             is InterruptedIOException,
@@ -209,10 +257,10 @@ class BranchAsyncNetworkLayer(
     /**
      * Converts generic exceptions to BranchRemoteException.
      */
-    private fun convertToBranchRemoteException(exception: Exception): BranchRemoteInterface.BranchRemoteException {
+    private fun convertToBranchRemoteException(exception: Exception, url: String): BranchRemoteInterface.BranchRemoteException {
         return when (exception) {
             is SocketException -> BranchRemoteInterface.BranchRemoteException(
-                BranchError.ERR_BRANCH_NO_CONNECTIVITY,
+                detectBlocker(exception, url) ?: BranchError.ERR_BRANCH_NO_CONNECTIVITY,
                 exception.message ?: "Network connectivity error"
             )
             is SocketTimeoutException -> BranchRemoteInterface.BranchRemoteException(
@@ -227,14 +275,81 @@ class BranchAsyncNetworkLayer(
                 BranchError.ERR_NETWORK_ON_MAIN,
                 "Cannot make network request on main thread"
             )
+            is MalformedURLException,
+            is UnknownServiceException,
+            is SSLPeerUnverifiedException -> BranchRemoteInterface.BranchRemoteException(
+                BranchError.ERR_OTHER,
+                exception.message ?: "Permanent network error"
+            )
             is IOException -> BranchRemoteInterface.BranchRemoteException(
-                BranchError.ERR_BRANCH_NO_CONNECTIVITY,
+                if (hasCertificateCause(exception)) BranchError.ERR_OTHER else BranchError.ERR_BRANCH_NO_CONNECTIVITY,
                 exception.message ?: "Network connectivity error"
             )
             else -> BranchRemoteInterface.BranchRemoteException(
                 BranchError.ERR_OTHER,
                 exception.message ?: "Unknown network error"
             )
+        }
+    }
+
+    /**
+     * Returns true if a certificate failure is anywhere in the cause chain.
+     */
+    private fun hasCertificateCause(exception: Throwable): Boolean {
+        var cause: Throwable? = exception
+        while (cause != null) {
+            if (cause is CertificateException || cause is CertPathValidatorException) {
+                return true
+            }
+            cause = if (cause.cause === cause) null else cause.cause
+        }
+        return false
+    }
+
+    /**
+     * Returns the ad-blocker error code if a failed connection looks blocked, or null.
+     */
+    private fun detectBlocker(exception: SocketException, url: String): Int? {
+        if (isDnsBlocked(url)) {
+            BranchLogger.v("BranchAsyncNetworkLayer: Branch API host resolves to a local address, request looks DNS-blocked")
+            return BranchError.ERR_BRANCH_DNS_BLOCKED
+        }
+        val refusedOrReset = exception is ConnectException || exception.javaClass == SocketException::class.java
+        if (refusedOrReset && isOnVpn()) {
+            BranchLogger.v("BranchAsyncNetworkLayer: Connection failed on a VPN network, request looks VPN-blocked")
+            return BranchError.ERR_BRANCH_VPN_BLOCKED
+        }
+        return null
+    }
+
+    private fun isDnsBlocked(url: String): Boolean {
+        return try {
+            val host = URL(url).host
+            if (host.isNullOrEmpty() || host.contains(':') || IP_LITERAL.matches(host)) {
+                return false
+            }
+            val addresses = resolveHost(host)
+            addresses.isNotEmpty() && addresses.all { it.isAnyLocalAddress || it.isLoopbackAddress }
+        } catch (e: Exception) {
+            BranchLogger.v("BranchAsyncNetworkLayer: DNS blocker check failed: ${e.message}")
+            false
+        }
+    }
+
+    private fun isOnVpn(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return false
+        }
+        return try {
+            val context = branch.applicationContext
+            if (context == null || context.checkCallingOrSelfPermission(Manifest.permission.ACCESS_NETWORK_STATE)
+                != PackageManager.PERMISSION_GRANTED) {
+                return false
+            }
+            activeNetworkCapabilities()?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        } catch (e: Exception) {
+            BranchLogger.v("BranchAsyncNetworkLayer: VPN blocker check failed: ${e.message}")
+            false
         }
     }
 
@@ -253,7 +368,7 @@ class BranchAsyncNetworkLayer(
                 val modifiedUrl = "$url$appendKey$RETRY_NUMBER=$retryNumber"
 
                 val urlObject = URL(modifiedUrl)
-                connection = urlObject.openConnection() as HttpsURLConnection
+                connection = openConnection(urlObject)
                 connection.connectTimeout = connectTimeout
                 connection.readTimeout = timeout
 
@@ -311,7 +426,7 @@ class BranchAsyncNetworkLayer(
                 }
 
                 val urlObject = URL(url)
-                connection = urlObject.openConnection() as HttpsURLConnection
+                connection = openConnection(urlObject)
                 connection.connectTimeout = connectTimeout
                 connection.readTimeout = timeout
                 connection.doInput = true

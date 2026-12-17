@@ -21,9 +21,13 @@ import org.json.JSONObject
  * - Maintains 100% API compatibility with existing BranchRemoteInterface
  * 
  */
-class BranchRemoteInterfaceUrlConnectionAsync(@NonNull branch: Branch) : BranchRemoteInterface() {
-    
-    private val asyncNetworkLayer: BranchAsyncNetworkLayer = BranchAsyncNetworkLayer(branch)
+class BranchRemoteInterfaceUrlConnectionAsync internal constructor(
+    @NonNull branch: Branch,
+    private val asyncNetworkLayer: BranchAsyncNetworkLayer
+) : BranchRemoteInterface() {
+
+    constructor(@NonNull branch: Branch) : this(branch, BranchAsyncNetworkLayer(branch))
+
     private val prefHelper: PrefHelper = PrefHelper.getInstance(branch.applicationContext)
     
     init {
