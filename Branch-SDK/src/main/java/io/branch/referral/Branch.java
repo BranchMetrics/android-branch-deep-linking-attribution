@@ -1985,6 +1985,9 @@ public class Branch {
                 if (!openWaiters_.isEmpty()) {
                     open.callback = bothCallbacks(open.callback, openWaiters_.remove(0));
                 }
+                BranchLogger.v("sendOpenAfterDeepLink: holds this call's /v3/events/open (visit " + open.visit
+                        + ", sends no link: " + open.sendsNoLink + ", /v3/deeplink response: " + (response != null) + ") in place of "
+                        + (held == null ? "none" : "the held one (visit " + held.visit + ", /v3/deeplink response: " + (held.response != null) + ")"));
                 keptOpens_.clear();
                 keptOpens_.add(open);
                 BranchLogger.d("sendOpen held until the user opts in: attribution is off");

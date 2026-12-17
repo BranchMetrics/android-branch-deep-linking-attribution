@@ -93,6 +93,9 @@ class LaunchScreenRebuildTest : BranchTestBase() {
     override fun tearDownBase() {
         setReferrerInstallId(PrefHelper.NO_STRING_VALUE)
         setProcessState(Lifecycle.State.CREATED)
+        // A request still being sent or handled when Branch.shutDown() cancels the queue calls handleFailure, which
+        // reaches the next test's Branch instance through Branch.getInstance(). Let each one finish first.
+        awaitDeepLinksAndOpensFinished()
         super.tearDownBase()
         Branch.shutDown()
         Branch._userAgentString = ""
@@ -617,6 +620,8 @@ class LaunchScreenRebuildTest : BranchTestBase() {
         Branch.getInstance().setConsumerProtectionAttributionLevel(Defines.BranchAttributionLevel.NONE)
         remote.firstDeepLinkReleased.countDown()
         awaitDeepLinks(2)
+        // The user opts in after both responses are handled.
+        awaitDeepLinksAnswered()
         settle(300)
         assertEquals("no open is sent while attribution is off: ${remote.opens}", 0, remote.opens.size)
         Branch.getInstance().setConsumerProtectionAttributionLevel(Defines.BranchAttributionLevel.FULL)
@@ -659,6 +664,8 @@ class LaunchScreenRebuildTest : BranchTestBase() {
         Branch.getInstance().requestDeepLinkData(rotated.get()) { params, _ -> rebuiltParams.set(params) }
         remote.firstDeepLinkReleased.countDown()
         awaitDeepLinks(2)
+        // The user opts in after both responses are handled.
+        awaitDeepLinksAnswered()
         settle(300)
         assertEquals(LINK_A, remote.deepLinks[1].optString(Defines.Jsonkey.AndroidAppLinkURL.key))
         assertRoutesToTheLink(rebuiltParams.get())
@@ -899,6 +906,15 @@ class LaunchScreenRebuildTest : BranchTestBase() {
             Thread.sleep(10)
         }
         assertFalse("a /v3/deeplink is still waiting", Branch.getInstance().requestQueue_.containsDeepLink())
+    }
+
+    /** Until no /v3/deeplink or /v3/events/open is queued, being sent or having its response handled. */
+    private fun awaitDeepLinksAndOpensFinished() {
+        val deadline = System.currentTimeMillis() + 10_000
+        while (Branch.getInstance().requestQueue_.containsDeepLinkOrOpen() && System.currentTimeMillis() < deadline) {
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
     }
 
     private fun awaitQueueSize(count: Int) {
