@@ -24,7 +24,7 @@ import re
 import sys
 from urllib.parse import urlparse
 
-from scenario_contracts import SCENARIO_CONTRACTS
+from scenario_contracts import APP_PROFILES, SCENARIO_CONTRACTS
 
 POSTING_PREFIX = "posting to "
 POST_VALUE_PREFIX = "Post value = "
@@ -428,15 +428,27 @@ class UnknownScenario(Exception):
     """Raised for a scenario name with no contract."""
 
 
-def contract_for(scenario):
-    """Return the contract for `scenario`, or raise UnknownScenario."""
+class UnknownApp(Exception):
+    """Raised for an app name with no profile."""
+
+
+def contract_for(scenario, app="testbed"):
+    """Return the contract for `scenario` with `app`'s counts of the requests the app sends
+    itself (APP_PROFILES), or raise UnknownScenario or UnknownApp."""
     try:
-        return SCENARIO_CONTRACTS[scenario]
+        contract = SCENARIO_CONTRACTS[scenario]
     except KeyError:
         known = ", ".join(sorted(SCENARIO_CONTRACTS)) or "(none defined yet)"
         raise UnknownScenario(
             f"No contract for scenario '{scenario}'. Known scenarios: {known}"
         )
+    try:
+        app_counts = APP_PROFILES[app]
+    except KeyError:
+        raise UnknownApp(f"No profile for app '{app}'. Known apps: {', '.join(sorted(APP_PROFILES))}")
+    if app_counts is None:
+        return contract
+    return dict(contract, counts={**contract["counts"], **app_counts})
 
 
 def occurs_after(uris, earlier, later):
@@ -638,6 +650,11 @@ def main():
              "Omitted, only the per-request required fields are asserted.",
     )
     parser.add_argument(
+        "--app", default="testbed",
+        help="the app that produced the capture; sets the counts of the requests it sends "
+             "itself (scenario_contracts.APP_PROFILES). Default: testbed",
+    )
+    parser.add_argument(
         "--run-id", default=None,
         help="cold and install-referrer scenarios: the l1_run_id the scenario's links carry",
     )
@@ -664,8 +681,8 @@ def main():
         pass
 
     try:
-        contract = contract_for(args.scenario) if args.scenario else None
-    except UnknownScenario as e:
+        contract = contract_for(args.scenario, args.app) if args.scenario else None
+    except (UnknownScenario, UnknownApp) as e:
         print("\n--- VALIDATION FAILED ---")
         print(f"FAILED: {e}")
         sys.exit(1)

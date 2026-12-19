@@ -30,6 +30,11 @@
 # ANDROID_SERIAL. The rotation setting is put back on exit. Other inputs: L1_RUN_ID (default: the GitHub
 # run, else a timestamp), OUTPUT_LOG (default wire-<scenario>.txt), WAIT_S (default 30).
 #
+# APP_PACKAGE and LINK_HOST run it against another debug app instead (default: the TestBed and its link
+# domain). The app must write the SDK log to files/branchlogs.txt, call requestDeepLinkData only from a
+# singleTask <package>.MainActivity's onCreate and onNewIntent, and read files/l1_launch.properties as the
+# TestBed's L1Hooks does.
+#
 # Writes OUTPUT_LOG, plus OUTPUT_LOG.run_id for validate_l1_logs.py --run-id.
 
 set -euo pipefail
@@ -49,9 +54,9 @@ case " ${SCENARIOS[*]} " in
   *) echo "Unknown scenario: $SCENARIO" >&2; exit 2 ;;
 esac
 
-PKG=io.branch.branchandroidtestbed
-ACTIVITY=io.branch.branchandroidtestbed.MainActivity
-LINK_HOST=https://bnctestbed.test-app.link
+PKG="${APP_PACKAGE:-io.branch.branchandroidtestbed}"
+ACTIVITY="$PKG.MainActivity"
+LINK_HOST="${LINK_HOST:-https://bnctestbed.test-app.link}"
 if [ -n "${GITHUB_RUN_ID:-}" ]; then
   DEFAULT_RUN_ID="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT:-1}"
 else

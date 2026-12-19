@@ -9,6 +9,7 @@ FIXTURE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures
 # file that exists. That binding is what the registry guard checks.
 SCENARIO_FIXTURES = {
     "organic_open": "organic_open.txt",
+    "organic_install": "organic_install.txt",
     "cold_firstInstall": "cold_firstInstall.txt",
     "cold_https": "cold_https.txt",
     "hot_https_foreground": "hot_https_foreground.txt",
