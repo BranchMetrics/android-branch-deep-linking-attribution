@@ -46,20 +46,21 @@ CLEAR_APP_DATA_BEFORE="${CLEAR_APP_DATA_BEFORE:-0}"
 
 # COLD_SCENARIO delivers that scenario's link cold: ScenarioLinkGenerator runs
 # in its own invocation, then the link starts the stopped app from the host.
-# COLD_WIPE=1 clears app data between the two, for a first install. LINK_LOG
-# keeps the generator's capture, which is where /v1/url now is.
+# CLEAR_APP_DATA_BEFORE_COLD_LAUNCH=1 clears app data between the two, for a
+# first install. LINK_LOG keeps the generator's capture, which is where /v1/url
+# now is.
 COLD_SCENARIO="${COLD_SCENARIO:-}"
-COLD_WIPE="${COLD_WIPE:-0}"
+CLEAR_APP_DATA_BEFORE_COLD_LAUNCH="${CLEAR_APP_DATA_BEFORE_COLD_LAUNCH:-0}"
 COLD_SETTLE_S="${COLD_SETTLE_S:-12}"
 LINK_LOG="${LINK_LOG:-}"
 # COLD_LINK_URL, when set, is delivered as the link and the generator is skipped.
 COLD_LINK_URL="${COLD_LINK_URL:-}"
 # L1_ATTRIBUTION_LEVEL=NONE makes the generator set NONE after the link exists; it is the
-# only level supported. With TEST_METHODS it is passed to each method instead. WIPE_AFTER=1
-# clears app data on exit, so no later scenario inherits it. Both act only in a cold run that
-# generates its link, or with TEST_METHODS.
+# only level supported. With TEST_METHODS it is passed to each method instead.
+# CLEAR_APP_DATA_AFTER=1 clears app data on exit, so no later scenario inherits it. Both act
+# only in a cold run that generates its link, or with TEST_METHODS.
 L1_ATTRIBUTION_LEVEL="${L1_ATTRIBUTION_LEVEL:-}"
-WIPE_AFTER="${WIPE_AFTER:-0}"
+CLEAR_APP_DATA_AFTER="${CLEAR_APP_DATA_AFTER:-0}"
 if [ -n "$L1_ATTRIBUTION_LEVEL" ] && [ "$L1_ATTRIBUTION_LEVEL" != "NONE" ]; then
   echo "L1_ATTRIBUTION_LEVEL supports only NONE, got $L1_ATTRIBUTION_LEVEL" >&2
   exit 1
@@ -73,12 +74,12 @@ if [ -n "$L1_ATTRIBUTION_LEVEL" ] && [ -z "$TEST_METHODS" ] && \
   echo "L1_ATTRIBUTION_LEVEL needs COLD_SCENARIO without COLD_LINK_URL, so the generator runs, or TEST_METHODS" >&2
   exit 1
 fi
-if [ "$WIPE_AFTER" = "1" ] && [ -z "$COLD_SCENARIO" ] && [ -z "$TEST_METHODS" ]; then
-  echo "WIPE_AFTER=1 needs COLD_SCENARIO or TEST_METHODS" >&2
+if [ "$CLEAR_APP_DATA_AFTER" = "1" ] && [ -z "$COLD_SCENARIO" ] && [ -z "$TEST_METHODS" ]; then
+  echo "CLEAR_APP_DATA_AFTER=1 needs COLD_SCENARIO or TEST_METHODS" >&2
   exit 1
 fi
-if [ -n "$L1_ATTRIBUTION_LEVEL" ] && [ "$COLD_WIPE" = "1" ]; then
-  echo "L1_ATTRIBUTION_LEVEL needs the generation run's tokens; COLD_WIPE would erase them" >&2
+if [ -n "$L1_ATTRIBUTION_LEVEL" ] && [ "$CLEAR_APP_DATA_BEFORE_COLD_LAUNCH" = "1" ]; then
+  echo "L1_ATTRIBUTION_LEVEL needs the generation run's tokens; CLEAR_APP_DATA_BEFORE_COLD_LAUNCH would erase them" >&2
   exit 1
 fi
 if [ -n "$L1_ATTRIBUTION_LEVEL" ] && [ -n "$COLD_SCENARIO" ] && [ "$CLEAR_APP_DATA_BEFORE" != "1" ]; then
@@ -169,7 +170,7 @@ LEVEL_ARGS=()
 if [ -n "$L1_ATTRIBUTION_LEVEL" ]; then
   LEVEL_ARGS=(-e L1_ATTRIBUTION_LEVEL "$L1_ATTRIBUTION_LEVEL")
 fi
-if [ "$WIPE_AFTER" = "1" ]; then
+if [ "$CLEAR_APP_DATA_AFTER" = "1" ]; then
   trap 'adb shell pm clear "$TARGET_PKG" || true' EXIT
 fi
 
@@ -209,8 +210,8 @@ if [ -n "$LINK_LOG" ]; then
   pull_capture "$LINK_LOG"
 fi
 
-if [ "$COLD_WIPE" = "1" ]; then
-  echo "Wiping app data so the link arrives on a first install"
+if [ "$CLEAR_APP_DATA_BEFORE_COLD_LAUNCH" = "1" ]; then
+  echo "Clearing app data so the link arrives on a first install"
   adb shell pm clear "$TARGET_PKG"
 else
   adb shell "run-as $TARGET_PKG sh -c 'rm -f $CAPTURE'" || true

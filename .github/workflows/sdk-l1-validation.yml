@@ -116,8 +116,8 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
           script: |
-            ./scripts/l1_line.sh COLD_SCENARIO=attribution_none L1_ATTRIBUTION_LEVEL=NONE CLEAR_LOG=1 CLEAR_APP_DATA_BEFORE=1 WIPE_AFTER=1 ./scripts/run_l1_instrumented.sh
-            ./scripts/l1_line.sh COLD_SCENARIO=cold_firstInstall COLD_WIPE=1 LINK_LOG=wire-link_generation.txt CLEAR_LOG=1 CLEAR_APP_DATA_BEFORE=1 ./scripts/run_l1_instrumented.sh
+            ./scripts/l1_line.sh COLD_SCENARIO=attribution_none L1_ATTRIBUTION_LEVEL=NONE CLEAR_LOG=1 CLEAR_APP_DATA_BEFORE=1 CLEAR_APP_DATA_AFTER=1 ./scripts/run_l1_instrumented.sh
+            ./scripts/l1_line.sh COLD_SCENARIO=cold_firstInstall CLEAR_APP_DATA_BEFORE_COLD_LAUNCH=1 LINK_LOG=wire-link_generation.txt CLEAR_LOG=1 CLEAR_APP_DATA_BEFORE=1 ./scripts/run_l1_instrumented.sh
             ./scripts/l1_line.sh COLD_SCENARIO=cold_https CLEAR_LOG=1 CLEAR_APP_DATA_BEFORE=1 ./scripts/run_l1_instrumented.sh
             ./scripts/l1_line.sh COLD_SCENARIO=cold_uriScheme COLD_LINK_URL="branchtest://open?link_click_id=1234567890123456789&l1_scenario=cold_uriScheme&l1_run_id=${{ github.run_id }}-${{ github.run_attempt }}" ./scripts/run_l1_instrumented.sh
             ./scripts/l1_line.sh TEST_CLASS=N1OrganicOpenWireTest OUTPUT_LOG=wire-organic_open.txt CLEAR_LOG=1 ./scripts/run_l1_instrumented.sh
@@ -128,7 +128,7 @@ jobs:
             ./scripts/l1_line.sh SCENARIO=late_duplicate_intent OUTPUT_LOG=wire-late_duplicate_intent.txt ./scripts/run_l1_late_duplicate_intent.sh
             ./scripts/l1_line.sh SCENARIO=late_duplicate_intent_uri_call OUTPUT_LOG=wire-late_duplicate_intent_uri_call.txt ./scripts/run_l1_late_duplicate_intent.sh
             ./scripts/l1_line.sh TEST_CLASS=N2NoStickinessWireTest TEST_METHODS="linkThenReturnFromRecents relaunchAfterForceStop" OUTPUT_LOG=wire-no_stickiness.txt CLEAR_LOG=1 ./scripts/run_l1_instrumented.sh
-            ./scripts/l1_line.sh TEST_CLASS=N2NoStickinessWireTest TEST_METHODS="linkThenReturnFromRecents relaunchAfterForceStop" L1_ATTRIBUTION_LEVEL=NONE OUTPUT_LOG=wire-no_stickiness_none.txt CLEAR_LOG=1 WIPE_AFTER=1 ./scripts/run_l1_instrumented.sh
+            ./scripts/l1_line.sh TEST_CLASS=N2NoStickinessWireTest TEST_METHODS="linkThenReturnFromRecents relaunchAfterForceStop" L1_ATTRIBUTION_LEVEL=NONE OUTPUT_LOG=wire-no_stickiness_none.txt CLEAR_LOG=1 CLEAR_APP_DATA_AFTER=1 ./scripts/run_l1_instrumented.sh
 
       - name: Set up Python
         uses: actions/setup-python@v6

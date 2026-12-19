@@ -24,7 +24,7 @@ import org.junit.Test
  *
  * With L1_ATTRIBUTION_LEVEL=NONE the first method sets NONE after generating the link, so the
  * link and the relaunch happen at NONE, which holds every open. The level stays in prefs, so the
- * run clears app data afterwards (WIPE_AFTER=1).
+ * run clears app data afterwards (CLEAR_APP_DATA_AFTER=1).
  *
  * Needs a device that already holds a token, from cold_https running first.
  */
