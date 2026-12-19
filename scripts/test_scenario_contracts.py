@@ -19,7 +19,11 @@ from l1_fixtures import SCENARIO_FIXTURES, fixture_path as _fixture  # noqa: E40
 
 
 class ScenarioContractTests(unittest.TestCase):
-    """organic_open is a measured capture less the EMT-4136 duplicate open.
+    """organic_open is a capture of a local N1OrganicOpenWireTest run on an API 30 emulator
+    (sdk_gphone_arm64), on an installed app that already held a token, with only the capture
+    cleared before it, as in the workflow. That run followed hot_uriScheme; the workflow runs it
+    after cold_uriScheme. The requests are real, trimmed to the fields the validator reads, with
+    the identifiers swapped for the placeholders the other fixtures use.
     cold_firstInstall, cold_https and link_generation are cold captures.
 
     The two warm fixtures are the real requests of the passing Layer 1 run on 3eb17bc0
