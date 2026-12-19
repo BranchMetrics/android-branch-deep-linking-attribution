@@ -75,6 +75,36 @@ For every captured request: the full payload plus a per-field check table
 showing the actual value that went over the wire. Silent passes are not
 possible because every field's value is visible in the CI log.
 
+## Captures cleared mid-run
+
+The validator counts a request once, however many attempts it took, by its
+`branch_sdk_request_unique_id`. That only works while the first attempt is in
+the capture. `hot_https_foreground` and `hot_uriScheme` clear the capture once
+the launch has settled, with the app still running
+(`WireScenarioDriver.setCaptureAside` moves it to `branchlogs.preclear.txt`), so
+a launch request still retrying lands after the clear as if it were new. When
+that request is the launch's `/v3/events/open`, it can stand in for the
+delivery's own open, which the SDK suppressed because the launch's was still
+pending, and the scenario passes without sending its open (EMT-4355).
+
+`--preclear` names the capture set aside before the clear. Only its request ids
+are read; an attempt in the validated capture that repeats one is not counted:
+
+```bash
+adb shell "run-as io.branch.branchandroidtestbed cat files/branchlogs.preclear.txt" > wire-hot_uriScheme.preclear.txt
+python3 scripts/validate_l1_logs.py wire-hot_uriScheme.txt --scenario hot_uriScheme \
+  --preclear wire-hot_uriScheme.preclear.txt
+```
+
+A `--preclear` file that does not exist fails the run. Without `--preclear`,
+those two scenarios still pass or fail on their own capture, and print a
+warning that names this risk. They warn rather than fail because
+`run_l1_instrumented.sh` does not pull `branchlogs.preclear.txt` yet, so failing
+would fail them on every run. The other scenarios that clear the capture partway
+through (the cold scenarios and `late_duplicate_intent`) force-stop the app
+first, and the request queue does not outlive the process, so no attempt
+crosses their clear.
+
 ## Install-referrer scenarios
 
 `run_l1_referrer.sh` runs one scenario where the app starts at attribution
@@ -120,36 +150,6 @@ python3 scripts/validate_l1_logs.py wire-late_duplicate_intent.txt --scenario la
 
 It works on a real device too; with more than one device attached, set `ANDROID_SERIAL`. A lock screen
 with a pattern, PIN or password must be unlocked first. The script puts the rotation setting back on exit.
-
-## Captures cleared mid-run
-
-The validator counts a request once, however many attempts it took, by its
-`branch_sdk_request_unique_id`. That only works while the first attempt is in
-the capture. `hot_https_foreground` and `hot_uriScheme` clear the capture once
-the launch has settled, with the app still running
-(`WireScenarioDriver.setCaptureAside` moves it to `branchlogs.preclear.txt`), so
-a launch request still retrying lands after the clear as if it were new. When
-that request is the launch's `/v3/events/open`, it can stand in for the
-delivery's own open, which the SDK suppressed because the launch's was still
-pending, and the scenario passes without sending its open (EMT-4355).
-
-`--preclear` names the capture set aside before the clear. Only its request ids
-are read; an attempt in the validated capture that repeats one is not counted:
-
-```bash
-adb shell "run-as io.branch.branchandroidtestbed cat files/branchlogs.preclear.txt" > wire-hot_uriScheme.preclear.txt
-python3 scripts/validate_l1_logs.py wire-hot_uriScheme.txt --scenario hot_uriScheme \
-  --preclear wire-hot_uriScheme.preclear.txt
-```
-
-A `--preclear` file that does not exist fails the run. Without `--preclear`,
-those two scenarios still pass or fail on their own capture, and print a
-warning that names this risk. They warn rather than fail because
-`run_l1_instrumented.sh` does not pull `branchlogs.preclear.txt` yet, so failing
-would fail them on every run. The other scenarios that clear the capture partway
-through (the cold scenarios and `late_duplicate_intent`) force-stop the app
-first, and the request queue does not outlive the process, so no attempt
-crosses their clear.
 
 ## Test results report
 
