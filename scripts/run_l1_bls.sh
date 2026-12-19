@@ -29,10 +29,12 @@
 # scenarios run run_l1_late_duplicate_intent.sh, whose links carry the same data in the URL, on
 # LINK_DOMAIN.
 #
-# The SDK is published unsigned to $WORK_DIR/m2, never to a remote repository, under VERSION_NAME
-# as it stands: the sdk field carries it, and the API answered android6.0.0-beta.4-SNAPSHOT with
-# device_fingerprint_id and identity_id instead of randomized_device_token and
-# randomized_bundle_token, which the SDK does not read, so no later request carried a token.
+# The SDK is published unsigned to $WORK_DIR/m2, never to a remote repository or ~/.m2, and BLS
+# takes the Branch SDK only from there (-PbranchSdkRepo), so a build that cannot find it there fails
+# instead of using Maven Central's. It keeps VERSION_NAME as it stands: the sdk field carries it, and
+# the API answered android6.0.0-beta.4-SNAPSHOT with device_fingerprint_id and identity_id instead of
+# randomized_device_token and randomized_bundle_token, which the SDK does not read, so no later
+# request carried a token.
 #
 # It writes $WORK_DIR/run in the layout collect_results.py reads, with the job validate-bls: the
 # captures, a screenshot at the end of each scenario, each line's output, the validator's output and
@@ -45,7 +47,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 BLS_REPO="${BLS_REPO:-https://github.com/BranchMetrics/BranchLinkSimulatorAndroid.git}"
-BLS_REF="${BLS_REF:-6883c35b2a1ed00781f7fe4a4bd0a3890cb90d06}"
+BLS_REF="${BLS_REF:-f4f2175055f7311477d037c1b2738a3516d45220}"
 WORK_DIR="${WORK_DIR:-$ROOT/build/l1-bls}"
 SETTLE="${SETTLE:-12}"
 SCENARIOS="${SCENARIOS:-organic_install organic_open cold_uriScheme warm_uriScheme cold_https warm_https_onNewIntent hot_https_foreground hot_uriScheme no_stickiness late_duplicate_intent late_duplicate_intent_uri_call link_generation cold_firstInstall no_stickiness_none attribution_none}"
@@ -65,8 +67,9 @@ RUN="$WORK_DIR/run"
 JOB=validate-bls
 GATE="$RUN/gate"
 CAP="$GATE/$JOB"
-rm -rf "$RUN"
+rm -rf "$RUN" "$M2"
 mkdir -p "$M2" "$CAP/screenshots"
+M2="$(cd "$M2" && pwd)"
 STARTED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 # 1. Publish this checkout's SDK to a local Maven repository only this run reads.
@@ -84,7 +87,7 @@ if [ -z "${BLS_DIR:-}" ]; then
   git -C "$BLS_DIR" checkout -q FETCH_HEAD
 fi
 echo "Building BLS at $(git -C "$BLS_DIR" rev-parse --short HEAD) against $SDK_VERSION"
-(cd "$BLS_DIR" && ./gradlew -q :app:assembleDebug -PbranchSdkVersion="$SDK_VERSION" -Dmaven.repo.local="$M2")
+(cd "$BLS_DIR" && ./gradlew -q :app:assembleDebug -PbranchSdkVersion="$SDK_VERSION" -PbranchSdkRepo="$M2")
 APK="$BLS_DIR/app/build/outputs/apk/debug/app-debug.apk"
 
 # 3. The steps. Each one only uses adb, and a failed command fails its scenario's line.
