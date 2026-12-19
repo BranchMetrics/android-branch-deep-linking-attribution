@@ -30,12 +30,14 @@ The run folder holds any of:
 A scenario the workflow does not validate shows as not run with that reason. Any other scenario of the L1 wire
 gate, or install-referrer scenario, that did not run fails its gate.
 
-Usage: python3 scripts/collect_results.py <run dir> [--validator-dir DIR] [--rerun DIR] [--out BASE]
+Usage: python3 scripts/collect_results.py <run dir> [--validator-dir DIR] [--rerun DIR] [--app APP] [--out BASE]
   --validator-dir  scripts folder of the tested tree, whose validate_l1_logs.py holds the contracts the
                    run was checked against, next to its .github folder (default: this folder)
   --rerun          a gate folder, laid out as gate/ is, from running jobs again on the same build; for each job
                    it ran, its attempt replaces the earlier one, and a scenario that failed only earlier is
                    reported as flaky. May be given more than once, oldest first.
+  --app            testbed (default), or bls for a run of scripts/run_l1_bls.sh: its gate/validate-bls job fills
+                   the scenarios, each judged with validate_l1_logs.py's contract for that app
   --out            output base path (default: <run dir>/report)
 """
 import argparse
@@ -63,6 +65,18 @@ SCENARIOS = [
     ("H2", ["hot_uriScheme"]), ("N1", ["organic_open"]), ("N2", ["no_stickiness", "no_stickiness_none"]),
     ("N3", ["attribution_none"]), ("N4", ["late_duplicate_intent", "late_duplicate_intent_uri_call"]),
 ]
+BLS_JOB = "validate-bls"
+# The test plan as scripts/run_l1_bls.sh runs it on Branch Link Simulator. organic_install, the first launch, has
+# no id of its own and shows with N1. The script has steps for every name, and gives each one it runs a line even
+# when it fails, so one that did not run was left out of the run's SCENARIOS.
+BLS_NAMES = {"N1": ["organic_install", "organic_open"]}
+BLS_SCENARIOS = [(sid, BLS_NAMES.get(sid, names)) for sid, names in SCENARIOS]
+BLS_NOT_RUN = "this run's SCENARIOS left it out"
+# --app: the gate job whose captures fill the scenarios, those scenarios, and the gate suite's name and detail.
+APPS = {
+    "testbed": (WIRE_JOB, SCENARIOS, "L1 wire gate", f"sdk-l1-validation.yml, job {WIRE_JOB}"),
+    "bls": (BLS_JOB, BLS_SCENARIOS, "L1 wire contracts on Branch Link Simulator", "scripts/run_l1_bls.sh"),
+}
 # Why a scenario that sdk-l1-validation.yml has no check line for did not run.
 NOT_IN_WORKFLOW = "sdk-l1-validation.yml does not run it"
 # The start of a gate's failure line for what did not run, by the job's status.
@@ -271,6 +285,7 @@ def main():
     parser.add_argument("run_dir")
     parser.add_argument("--validator-dir", default=HERE)
     parser.add_argument("--out")
+    parser.add_argument("--app", default="testbed", choices=sorted(APPS))
     parser.add_argument("--rerun", action="append", default=[],
                         help="a gate folder from running jobs again on the same build; it replaces the earlier "
                              "attempt of each job it ran, and what failed only before is reported as flaky")
@@ -294,11 +309,21 @@ def main():
     step_named = {s["name"].split(" (")[0]: s for s in steps}
 
     # Which captures the workflow validates, and which of them must carry a run id, from its own check lines.
+    wire_job, plan, gate_name, gate_detail = APPS[args.app]
     workflow = read(os.path.join(os.path.dirname(scripts_dir), ".github", "workflows", "sdk-l1-validation.yml"))
-    checked = {m.group(1): m.group(3) for m in CHECK_LINE.finditer(workflow)}
-    wire = jobs.get(WIRE_JOB, {})
-    wire_dir = job_dir.get(WIRE_JOB, os.path.join(run_dir, "gate"))
-    blocks = validation_blocks(read(os.path.join(wire_dir, f"{WIRE_JOB}-validate.log")))
+    checked = {m.group(1): m.group(3) for m in CHECK_LINE.finditer(workflow)} if args.app == "testbed" else {}
+    wire = jobs.get(wire_job, {})
+    wire_dir = job_dir.get(wire_job, os.path.join(run_dir, "gate"))
+    blocks = validation_blocks(read(os.path.join(wire_dir, f"{wire_job}-validate.log")))
+
+    def run_id_file_for(name):
+        """The capture's run id file, when its links must carry the run id: from the workflow's check line for the
+        TestBed; for another app, wire-<name>.txt.run_id next to the capture, when the scenario has a marker."""
+        if args.app == "testbed":
+            return checked.get(name)
+        candidate = f"wire-{name}.txt.run_id"
+        has_marker = hasattr(validator, "marker_for") and validator.marker_for(name)
+        return candidate if has_marker and os.path.exists(os.path.join(wire_dir, wire_job, candidate)) else None
 
     def judge_name(job, name, blocks):
         """(result, checks, failures, (line number, line)) for one scenario name of the wire job."""
@@ -321,7 +346,7 @@ def main():
         return ("fail" if failures else "pass"), checks, failures, (n, line)
 
     scenarios = []
-    for sid, names in SCENARIOS:
+    for sid, names in plan:
         results, checks, failures, requests, asserts, evidence, tables, shots = [], [], [], [], [], [], [], []
         for name in names:
             result, name_checks, name_failures, where = judge_name(wire, name, blocks)
@@ -329,11 +354,13 @@ def main():
             checks += [prefix + c for c in name_checks]
             failures += [prefix + f for f in name_failures]
             try:
-                capture = rel(os.path.join(wire_dir, WIRE_JOB, f"wire-{name}.txt"))
+                capture = rel(os.path.join(wire_dir, wire_job, f"wire-{name}.txt"))
                 requests.append({"label": name if len(names) > 1 else "",
                                  "counts": request_counts(validator, os.path.join(run_dir, capture))})
                 try:
-                    contract = validator.contract_for(name)
+                    # An older tested tree's contract_for takes the scenario only, so the TestBed's call passes
+                    # nothing else.
+                    contract = validator.contract_for(name, args.app) if args.app != "testbed" else validator.contract_for(name)
                 except Exception:  # a scenario with no contract on the tested tree
                     contract = None
                 if contract:
@@ -341,23 +368,23 @@ def main():
                 path = os.path.join(run_dir, capture)
                 entries = parsed(validator, path)
                 if entries is not None:
-                    run_id_file = checked.get(name)
-                    run_id = read(os.path.join(wire_dir, WIRE_JOB, run_id_file)).strip() if run_id_file else None
+                    run_id_file = run_id_file_for(name)
+                    run_id = read(os.path.join(wire_dir, wire_job, run_id_file)).strip() if run_id_file else None
                     tables.append({"label": name if len(names) > 1 else "",
                                    "rows": marker_rows(validator, name, path, contract, run_id or None)
                                    + results_report.wire_rows(validator, entries, contract,
                                                               results_report.deeplink_responses(read(path))),
                                    "logs": results_report.request_logs(read(path), collapse=True)})
-                shot = os.path.join(wire_dir, WIRE_JOB, "screenshots", f"{name}.png")
+                shot = os.path.join(wire_dir, wire_job, "screenshots", f"{name}.png")
                 if os.path.exists(shot):
                     shots.append({"label": f"The emulator at the end of {name}" if len(names) > 1 else
                                   "The emulator at the end of the scenario", "href": rel(shot)})
-                if checked.get(name):
+                if run_id_file_for(name):
                     asserts.append(f"{prefix}its links carry this run's l1_run_id")
                 if os.path.exists(os.path.join(run_dir, capture)):
                     evidence.append({"label": f"{name} capture" if len(names) > 1 else "capture", "href": capture})
                 if where:
-                    evidence.append({"label": f"line {where[0]} output", "href": rel(os.path.join(wire_dir, f"{WIRE_JOB}-line{where[0]}.log"))})
+                    evidence.append({"label": f"line {where[0]} output", "href": rel(os.path.join(wire_dir, f"{wire_job}-line{where[0]}.log"))})
             except Exception as error:  # this name fails, and the rest of the report still builds
                 result = "fail"
                 failures.append(prefix + unreadable(error))
@@ -366,7 +393,11 @@ def main():
         if result == "pass" and "not run" in results:
             failures.append("part of the scenario did not run")
             result = "fail"
-        reason = NOT_IN_WORKFLOW if result == "not run" and checked and not any(n in checked for n in names) else ""
+        reason = ""
+        if result == "not run" and args.app == "bls":
+            reason = BLS_NOT_RUN
+        elif result == "not run" and checked and not any(n in checked for n in names):
+            reason = NOT_IN_WORKFLOW
         scenarios.append({"id": sid, "names": names, "result": result, "reason": reason,
                           "requests": requests, "asserts": asserts, "checks": checks, "failures": failures,
                           "evidence": evidence, "wire": tables, "screenshots": shots})
@@ -418,7 +449,7 @@ def main():
     # A scenario that did not run fails the gate, so it counts with the failed ones.
     rp, rf, rn = results_report.tally(referrer_rows)
     rf += rn
-    self_tests_log = next((log for log in (os.path.join(wire_dir, f"{WIRE_JOB}-validator-tests.log"),
+    self_tests_log = next((log for log in (os.path.join(wire_dir, f"{wire_job}-validator-tests.log"),
                                            os.path.join(referrer_dir, f"{REFERRER_JOB}-validator-tests.log"))
                            if os.path.exists(log)), None)
     self_tests_exit = next((job.get("validator_tests_exit") for job in (wire, referrer)
@@ -426,7 +457,8 @@ def main():
     suites = [
         gradle_suite(run_dir, "JVM unit tests", "Unit tests", "jvm-xml", "jvm-report", step_named.get("JVM unit tests"),
                      "unit-tests.yml · :Branch-SDK:testDebugUnitTest"),
-        gate_suite("L1 wire gate", WIRE_JOB, wire, scenarios, [f"{s['id']} {s['names'][0]}" for s in scenarios]),
+        gate_suite(gate_name, wire_job, wire, scenarios, [f"{s['id']} {s['names'][0]}" for s in scenarios],
+                   detail=gate_detail),
         gate_suite("Install-referrer scenarios", REFERRER_JOB, referrer, referrer_rows,
                    [row["name"] for row in referrer_rows], passed=rp if referrer_rows else None, failed=rf, skipped=0,
                    detail=f"sdk-l1-validation.yml, job {REFERRER_JOB}"
@@ -437,6 +469,9 @@ def main():
              gate=False),
         unittest_suite(run_dir, rel(self_tests_log) if self_tests_log else None, self_tests_exit),
     ]
+    for suite in suites:
+        if args.app == "bls" and suite["kind"] == "Self-tests" and suite.get("detail"):
+            suite["detail"] = "scripts/run_l1_bls.sh · python3 -m unittest discover -s scripts"
     suites = [suite for suite in suites if suite["result"] != "not run"]
     kotlin = step_named.get("Build the Kotlin testbed")
     if kotlin:
@@ -472,7 +507,8 @@ def main():
                 suite.pop("report", None)
     results = {
         "schema": results_report.SCHEMA, "platform": "Android",
-        "title": f"Android SDK · {env['GITHUB_WORKFLOW']}" if in_actions and env.get("GITHUB_WORKFLOW") else "Android SDK test results",
+        "title": f"Android SDK · {env['GITHUB_WORKFLOW']}" if in_actions and env.get("GITHUB_WORKFLOW")
+                 else "Android SDK on Branch Link Simulator" if args.app == "bls" else "Android SDK test results",
         "generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "base_dir": run_dir,
         "code": {"commit": env.get("GITHUB_SHA", "") if in_actions else info.get("head", ""),
                  "ref": (env.get("GITHUB_HEAD_REF") or env.get("GITHUB_REF_NAME", "")) if in_actions else "",

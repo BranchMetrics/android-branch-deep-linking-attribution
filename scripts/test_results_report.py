@@ -149,7 +149,7 @@ class MarkdownTests(unittest.TestCase):
 class CollectResultsTests(unittest.TestCase):
     """collect_results.py on a run folder laid out as the workflows' report steps leave it."""
 
-    def _collect(self, files, actions=True, validator_dir=None):
+    def _collect(self, files, actions=True, validator_dir=None, app=None):
         run_dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, run_dir)
         for name, text in files.items():
@@ -161,6 +161,7 @@ class CollectResultsTests(unittest.TestCase):
         if actions:
             env["GITHUB_ACTIONS"] = "true"
         args = ["--validator-dir", validator_dir] if validator_dir else []
+        args += ["--app", app] if app else []
         subprocess.run([sys.executable, COLLECT, run_dir] + args, env=env, check=True, capture_output=True)
         with open(os.path.join(run_dir, "results.json")) as f:
             results = json.load(f)
@@ -314,6 +315,96 @@ def parse_branch_logs(path):
         self.assertEqual(self._suite(results, "JVM unit tests")["report"]["href"], os.path.join("jvm-report", "index.html"))
         self.assertNotIn("report", self._suite(results, "L1 validator self-tests"))
         self.assertTrue(all(not s["evidence"] for s in results["scenarios"]))
+
+    BLS_NAMES = ("organic_install", "organic_open", "cold_uriScheme", "warm_uriScheme", "cold_https",
+                 "warm_https_onNewIntent", "hot_https_foreground", "hot_uriScheme", "no_stickiness",
+                 "late_duplicate_intent", "late_duplicate_intent_uri_call", "link_generation",
+                 "cold_firstInstall", "no_stickiness_none", "attribution_none")
+    # The scenarios whose links carry the run id, which run_l1_bls.sh writes a run id file for.
+    BLS_LINKS = ("warm_uriScheme", "cold_https", "warm_https_onNewIntent", "hot_https_foreground",
+                 "no_stickiness", "late_duplicate_intent", "late_duplicate_intent_uri_call", "link_generation",
+                 "cold_firstInstall", "no_stickiness_none", "attribution_none")
+
+    @classmethod
+    def _bls_run(cls, names=BLS_NAMES, validated=None, run_id="fixture-run"):
+        """A run of scripts/run_l1_bls.sh: each scenario's capture, from its fixture less the requests the
+        TestBed sends itself, a line per scenario, the run id file of each scenario that opens a link made for
+        the run, and the validation step's output for each name in validated (default: names). The fixtures'
+        links carry l1_run_id fixture-run."""
+        from l1_fixtures import SCENARIO_FIXTURES, fixture_path
+        from scenario_contracts import APP_TRAFFIC
+        validated = names if validated is None else validated
+        files = {
+            "about.txt": "started: 2026-12-18T10:00:00Z\nfinished: 2026-12-18T10:02:00Z\n",
+            f"gate/{cr.BLS_JOB}.lines.tsv": "".join(f"0\t20\tSCENARIO={n} adb steps\n" for n in names),
+            f"gate/{cr.BLS_JOB}.txt": "emulator: bnc_api30_gapis\nvalidator self-tests: 0\nvalidation: 0\n",
+            f"gate/{cr.BLS_JOB}-validate.log": "".join(f"::group::{n}\n{PASSED}\n::endgroup::\n" for n in validated),
+        }
+        for name in names:
+            kept, skip = [], False
+            for line in read(fixture_path(SCENARIO_FIXTURES[name])).splitlines():
+                if line.startswith("posting to "):
+                    skip = line.endswith(APP_TRAFFIC)
+                elif not line.startswith("Post value"):
+                    skip = False
+                if not skip:
+                    kept.append(line + "\n")
+            files[f"gate/{cr.BLS_JOB}/wire-{name}.txt"] = "".join(kept)
+            if name in cls.BLS_LINKS:
+                files[f"gate/{cr.BLS_JOB}/wire-{name}.txt.run_id"] = run_id + "\n"
+        return files
+
+    def test_a_bls_run_reports_its_scenarios_against_the_bls_contracts(self):
+        results, md = self._collect(self._bls_run(), actions=False, app="bls")
+        self.assertEqual(rr.overall(results), "pass")
+        self.assertEqual([(s["id"], s["result"]) for s in results["scenarios"]],
+                         [(sid, "pass") for sid, _ in cr.SCENARIOS])
+        names = {s["id"]: s["names"] for s in results["scenarios"]}
+        self.assertEqual(names["N1"], ["organic_install", "organic_open"])
+        self.assertEqual(names["C3"], ["cold_firstInstall", "link_generation"])
+        self.assertEqual(names["N4"], ["late_duplicate_intent", "late_duplicate_intent_uri_call"])
+        gate = self._suite(results, "L1 wire contracts on Branch Link Simulator")
+        self.assertEqual((gate["result"], gate["detail"]), ("pass", "scripts/run_l1_bls.sh"))
+        warm = self._scenario(results, "warm_uriScheme")
+        self.assertEqual(warm["requests"][0]["counts"], {"/v1/url": 1, "/v3/deeplink": 2, "/v3/events/open": 2})
+        self.assertEqual([r for r in warm["wire"][0]["rows"] if r.get("result") == "fail"], [])
+        self.assertIn("validate-bls: emulator bnc_api30_gapis", results["environment"])
+        self.assertEqual(results["title"], "Android SDK on Branch Link Simulator")
+        self.assertNotIn("L1 wire gate", [s["name"] for s in results["suites"]])
+
+    def test_a_bls_link_scenario_with_a_marker_is_checked_against_the_run_id(self):
+        results, _ = self._collect(self._bls_run(), actions=False, app="bls")
+        for name in ("cold_https", "cold_firstInstall"):
+            with self.subTest(name=name):
+                scenario = self._scenario(results, name)
+                prefix = f"{name}: " if len(scenario["names"]) > 1 else ""
+                self.assertIn(prefix + "its links carry this run's l1_run_id", scenario["asserts"])
+                markers = [r for r in scenario["wire"][0]["rows"] if r["expected"].startswith("l1_run_id=")]
+                self.assertEqual([(r["expected"], r["result"]) for r in markers],
+                                 [(f"l1_run_id=fixture-run, l1_scenario={name}", "pass")] * 2)
+        # Its run id file is there, but the validator has no marker for it, so nothing checks the run id.
+        warm = self._scenario(results, "warm_https_onNewIntent")
+        self.assertNotIn("its links carry this run's l1_run_id", warm["asserts"])
+
+    def test_a_bls_scenario_left_out_of_the_run_says_so(self):
+        results, _ = self._collect(self._bls_run(names=self.BLS_NAMES[:4]), actions=False, app="bls")
+        self.assertEqual(rr.overall(results), "pass")
+        ran = sorted(s["id"] for s in results["scenarios"] if s["result"] != "not run")
+        self.assertEqual(ran, ["C2", "N1", "W2"])
+        for item in results["scenarios"]:
+            if item["id"] not in ran:
+                self.assertEqual(item["reason"], cr.BLS_NOT_RUN, item["id"])
+
+    def test_a_bls_capture_from_another_runs_link_fails_the_marker_rows(self):
+        results, _ = self._collect(self._bls_run(run_id="another-run"), actions=False, app="bls")
+        rows = self._scenario(results, "cold_https")["wire"][0]["rows"]
+        markers = [r for r in rows if r["expected"].startswith("l1_run_id=")]
+        self.assertEqual([r["result"] for r in markers], ["fail", "fail"])
+
+    def test_a_bls_scenario_that_was_not_validated_fails(self):
+        results, _ = self._collect(self._bls_run(validated=self.BLS_NAMES[:3]), actions=False, app="bls")
+        self.assertEqual(rr.overall(results), "fail")
+        self.assertIn("the validation step has no output for it", self._scenario(results, "warm_uriScheme")["failures"])
 
     def test_a_run_with_no_results_says_so(self):
         _, md = self._collect({}, actions=False)

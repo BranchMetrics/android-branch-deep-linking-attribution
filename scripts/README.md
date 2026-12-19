@@ -118,6 +118,32 @@ python3 scripts/validate_l1_logs.py wire-late_duplicate_intent.txt --scenario la
 It works on a real device too; with more than one device attached, set `ANDROID_SERIAL`. A lock screen
 with a pattern, PIN or password must be unlocked first. The script puts the rotation setting back on exit.
 
+## Branch Link Simulator
+
+`run_l1_bls.sh` runs every test plan scenario against
+[Branch Link Simulator](https://github.com/BranchMetrics/BranchLinkSimulatorAndroid) (BLS), a second
+app. It publishes this checkout's SDK to a folder under `build/l1-bls`, fetches BLS at a pinned commit,
+builds it against that SDK, and drives it with adb only. The validator judges each capture with
+`--app bls`, which expects none of the `/v3/events/custom` the TestBed's `MainActivity.onStart` logs
+(`APP_PROFILES` in `scenario_contracts.py`); every other rule is the TestBed's.
+
+BLS has what the scenarios need from the app, as the TestBed does: a `singleTask` `MainActivity` and, in
+its debug build, the SDK log in `files/branchlogs.txt`, `files/l1_launch.properties` for the attribution
+level and the `requestDeepLinkData` variant (`L1Hooks`), a receiver that sets NONE while the app runs, and
+one that makes a link with the SDK. BLS makes each scenario's link at the step the TestBed's drivers make
+theirs, so its `/v1/url` is held to the same counts, and the link carries the scenario and the run id. The
+two `late_duplicate_intent` scenarios run `run_l1_late_duplicate_intent.sh` with `APP_PACKAGE` and
+`LINK_HOST` set to BLS's.
+
+```bash
+./scripts/run_l1_bls.sh
+```
+
+It writes `build/l1-bls/run` in the layout `collect_results.py` reads, as the job `validate-bls`, and
+then `collect_results.py --app bls` writes `report.html` and `report.md` there: each scenario's checks
+against the BLS contracts, its requests and a screenshot of its end. `BLS_DIR` builds a local BLS
+checkout instead. The script header lists every input.
+
 ## Test results report
 
 `collect_results.py` reads the folder that a run of the test automation fills,

@@ -95,6 +95,15 @@ SCENARIO_CONTRACTS = {
         "order": (("/v3/deeplink", "/v3/events/open"),),
         "fields": {"/v3/events/open": {"link_data": 0}},
     },
+    # organic_install: the first launch after install, with no link. organic_open's wire, but
+    # the open is the install, which on 6.0 is a /v3/events/open without
+    # randomized_bundle_token. Measured on Branch Link Simulator (scripts/run_l1_bls.sh); the
+    # TestBed line does not run it.
+    "organic_install": {
+        "counts": {"/v3/deeplink": 1, "/v3/events/open": 1},
+        "order": (("/v3/deeplink", "/v3/events/open"),),
+        "fields": {"/v3/events/open": {"randomized_bundle_token": 0, "link_data": 0}},
+    },
     # attribution_none: design "Track Open after Deep Link", if CPP is NONE no
     # /v3/events/open is sent; the resolve goes out stripped and marked.
     "attribution_none": {
@@ -377,4 +386,18 @@ SCENARIO_CONTRACTS = {
             "/v3/deeplink[-1]": {"android_app_link_url": 1, "tracking_disabled": 1},
         },
     },
+}
+
+# Requests the app under test sends itself, not the SDK on a launch. Their counts in
+# SCENARIO_CONTRACTS are the TestBed's: its MainActivity.onStart logs a custom event. Every other
+# rule is the SDK's and holds for any app, /v1/url included: another app makes its links with the
+# SDK at the steps the TestBed's drivers do.
+APP_TRAFFIC = ("/v3/events/custom",)
+
+# The app a capture came from (validate_l1_logs.py --app) -> its count of each APP_TRAFFIC
+# endpoint in every scenario. None keeps SCENARIO_CONTRACTS as written. Branch Link Simulator
+# logs no custom event (scripts/run_l1_bls.sh).
+APP_PROFILES = {
+    "testbed": None,
+    "bls": {"/v3/events/custom": 0},
 }
