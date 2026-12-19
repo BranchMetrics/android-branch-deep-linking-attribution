@@ -200,13 +200,13 @@ class CollectResultsTests(unittest.TestCase):
             self.assertIn(f"not run: {cr.NOT_IN_WORKFLOW}", md)
 
     def test_the_emulator_step_stopped_at_a_failed_line(self):
-        results, _ = self._collect(self._wire_run(job="failure", exits=[0, 0, 0, 1], validation="", validated=[]))
+        results, _ = self._collect(self._wire_run(job="failure", exits=[0, 0, 1], validation="", validated=[]))
         gate = self._suite(results, "L1 wire gate")
         self.assertEqual(gate["result"], "fail")
         stopped = self._scenario(results, "cold_https")
         self.assertEqual(stopped["result"], "fail")
-        self.assertTrue(stopped["failures"][0].startswith("line 4 of the emulator step exited 1: "), stopped)
-        self.assertIn("not validated: the validation step did not run", self._scenario(results, "organic_open")["failures"])
+        self.assertTrue(stopped["failures"][0].startswith("line 3 of the emulator step exited 1: "), stopped)
+        self.assertIn("not validated: the validation step did not run", self._scenario(results, "attribution_none")["failures"])
         [failure] = gate["failures"]
         self.assertTrue(failure.startswith("A step failed, and these did not run: C2 cold_uriScheme, W1 "), failure)
         self.assertNotIn("Workflow job", [s["name"] for s in results["suites"]])

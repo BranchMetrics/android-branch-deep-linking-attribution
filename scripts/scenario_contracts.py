@@ -78,8 +78,7 @@ LATE_DUPLICATE_INTENT_CONTRACT = {
 # byte-compatible on purpose: a contract that reads differently per platform
 # is a parity gap wearing a helper's clothes.
 SCENARIO_CONTRACTS = {
-    # Every contract is derived from a real capture. organic_open's is less the
-    # duplicate /v3/events/open that EMT-4136 removed.
+    # Every contract is derived from a real capture.
     #
     # Every entry below is a test-plan scenario except link_generation, which
     # is the harness run that creates the link cold_firstInstall opens.
@@ -93,7 +92,7 @@ SCENARIO_CONTRACTS = {
     "organic_open": {
         "counts": {"/v3/deeplink": 1, "/v3/events/open": 1},
         "order": (("/v3/deeplink", "/v3/events/open"),),
-        "fields": {"/v3/events/open": {"link_data": 0}},
+        "fields": {"/v3/events/open": {"link_data": 0, "randomized_bundle_token": 1}},
     },
     # attribution_none: design "Track Open after Deep Link", if CPP is NONE no
     # /v3/events/open is sent; the resolve goes out stripped and marked.

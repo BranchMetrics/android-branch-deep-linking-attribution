@@ -10,12 +10,12 @@ The module and package names (`Branch-SDK-GPTDriver`, `io.branch.gptdriver`) are
 
 ## Run it
 
-Needs a running device or emulator. This runs the `organic_open` scenario the way CI does:
+Needs a running device or emulator where the TestBed has already been installed and launched once (CI runs `organic_open` right after `cold_uriScheme`). This runs the `organic_open` scenario the way CI does:
 
 ```bash
 ./gradlew :Branch-SDK-TestBed:assembleDebug
 ./gradlew :Branch-SDK-GPTDriver:assembleDebug
-TEST_CLASS=N1OrganicOpenWireTest OUTPUT_LOG=wire-organic_open.txt CLEAR_LOG=1 WIPE_FIRST=1 ./scripts/run_l1_instrumented.sh
+TEST_CLASS=N1OrganicOpenWireTest OUTPUT_LOG=wire-organic_open.txt CLEAR_LOG=1 ./scripts/run_l1_instrumented.sh
 python3 scripts/validate_l1_logs.py wire-organic_open.txt --scenario organic_open
 ```
 

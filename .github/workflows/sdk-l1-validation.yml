@@ -79,8 +79,8 @@ jobs:
             -Dorg.gradle.jvmargs="-Xmx8192M -Dkotlin.daemon.jvm.options\\=\"-Xmx8192M\""
 
       # Each scenario gets its own capture file, because CustomBranchApp appends
-      # to the capture and nothing truncates it. The organic_open, cold_firstInstall
-      # and cold_https runs start from wiped app data; the cold_https generation
+      # to the capture and nothing truncates it. The cold_firstInstall and
+      # cold_https runs start from wiped app data; the cold_https generation
       # run makes the install its link then opens on. wire-link_generation.txt is
       # cold_firstInstall's generation capture, where /v1/url is.
       # attribution_none sets the attribution level to NONE after its link
@@ -93,6 +93,8 @@ jobs:
       # cold_uriScheme runs between cold_https and the warm runs without wiping, so
       # it must leave the token state the warm scenarios rely on (the run on 7905fe35
       # showed both warm scenarios passing after it).
+      # organic_open runs right after cold_uriScheme without wiping, so its
+      # /v3/events/open is a launch of an installed app and carries the token.
       # The two no_stickiness runs need the token too. Each runs its driver's two
       # methods in two processes, with a force-stop between (TEST_METHODS).
       # no_stickiness_none sets NONE and wipes app data after itself, so it runs last.
@@ -114,11 +116,11 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
           script: |
-            ./scripts/l1_line.sh TEST_CLASS=N1OrganicOpenWireTest OUTPUT_LOG=wire-organic_open.txt CLEAR_LOG=1 WIPE_FIRST=1 ./scripts/run_l1_instrumented.sh
-            ./scripts/l1_line.sh COLD_SCENARIO=attribution_none L1_ATTRIBUTION_LEVEL=NONE CLEAR_LOG=1 WIPE_FIRST=1 WIPE_AFTER=1 ./scripts/run_l1_instrumented.sh
-            ./scripts/l1_line.sh COLD_SCENARIO=cold_firstInstall COLD_WIPE=1 LINK_LOG=wire-link_generation.txt CLEAR_LOG=1 WIPE_FIRST=1 ./scripts/run_l1_instrumented.sh
-            ./scripts/l1_line.sh COLD_SCENARIO=cold_https CLEAR_LOG=1 WIPE_FIRST=1 ./scripts/run_l1_instrumented.sh
+            ./scripts/l1_line.sh COLD_SCENARIO=attribution_none L1_ATTRIBUTION_LEVEL=NONE CLEAR_LOG=1 CLEAR_APP_DATA_BEFORE=1 CLEAR_APP_DATA_AFTER=1 ./scripts/run_l1_instrumented.sh
+            ./scripts/l1_line.sh COLD_SCENARIO=cold_firstInstall CLEAR_APP_DATA_BEFORE_COLD_LAUNCH=1 LINK_LOG=wire-link_generation.txt CLEAR_LOG=1 CLEAR_APP_DATA_BEFORE=1 ./scripts/run_l1_instrumented.sh
+            ./scripts/l1_line.sh COLD_SCENARIO=cold_https CLEAR_LOG=1 CLEAR_APP_DATA_BEFORE=1 ./scripts/run_l1_instrumented.sh
             ./scripts/l1_line.sh COLD_SCENARIO=cold_uriScheme COLD_LINK_URL="branchtest://open?link_click_id=1234567890123456789&l1_scenario=cold_uriScheme&l1_run_id=${{ github.run_id }}-${{ github.run_attempt }}" ./scripts/run_l1_instrumented.sh
+            ./scripts/l1_line.sh TEST_CLASS=N1OrganicOpenWireTest OUTPUT_LOG=wire-organic_open.txt CLEAR_LOG=1 ./scripts/run_l1_instrumented.sh
             ./scripts/l1_line.sh TEST_CLASS=W1WarmHttpsWireTest OUTPUT_LOG=wire-warm_https_onNewIntent.txt CLEAR_LOG=1 ./scripts/run_l1_instrumented.sh
             ./scripts/l1_line.sh TEST_CLASS=W2WarmUriSchemeWireTest OUTPUT_LOG=wire-warm_uriScheme.txt CLEAR_LOG=1 ./scripts/run_l1_instrumented.sh
             ./scripts/l1_line.sh TEST_CLASS=H1HotAppLinkWireTest OUTPUT_LOG=wire-hot_https_foreground.txt CLEAR_LOG=1 ./scripts/run_l1_instrumented.sh
@@ -126,7 +128,7 @@ jobs:
             ./scripts/l1_line.sh SCENARIO=late_duplicate_intent OUTPUT_LOG=wire-late_duplicate_intent.txt ./scripts/run_l1_late_duplicate_intent.sh
             ./scripts/l1_line.sh SCENARIO=late_duplicate_intent_uri_call OUTPUT_LOG=wire-late_duplicate_intent_uri_call.txt ./scripts/run_l1_late_duplicate_intent.sh
             ./scripts/l1_line.sh TEST_CLASS=N2NoStickinessWireTest TEST_METHODS="linkThenReturnFromRecents relaunchAfterForceStop" OUTPUT_LOG=wire-no_stickiness.txt CLEAR_LOG=1 ./scripts/run_l1_instrumented.sh
-            ./scripts/l1_line.sh TEST_CLASS=N2NoStickinessWireTest TEST_METHODS="linkThenReturnFromRecents relaunchAfterForceStop" L1_ATTRIBUTION_LEVEL=NONE OUTPUT_LOG=wire-no_stickiness_none.txt CLEAR_LOG=1 WIPE_AFTER=1 ./scripts/run_l1_instrumented.sh
+            ./scripts/l1_line.sh TEST_CLASS=N2NoStickinessWireTest TEST_METHODS="linkThenReturnFromRecents relaunchAfterForceStop" L1_ATTRIBUTION_LEVEL=NONE OUTPUT_LOG=wire-no_stickiness_none.txt CLEAR_LOG=1 CLEAR_APP_DATA_AFTER=1 ./scripts/run_l1_instrumented.sh
 
       - name: Set up Python
         uses: actions/setup-python@v6

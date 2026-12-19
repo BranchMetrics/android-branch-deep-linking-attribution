@@ -46,9 +46,8 @@ class ScenarioArtifactGuards(unittest.TestCase):
         "hardware_id": {"00000000fixture"},
         "randomized_bundle_token": {"1111111111111111111"},
         "randomized_device_token": {"2222222222222222222"},
-        # The emulator's own address, and organic_open's older placeholder. Neither
-        # routes anywhere.
-        "local_ip": {"10.0.2.16", "10.0.0.1"},
+        # The emulator's own address, which routes nowhere.
+        "local_ip": {"10.0.2.16"},
     }
     # Request ids are unique per request, so they are a pattern, not a set: the zero UUID
     # with a counter in the last group, then the capture's date-hour suffix.
