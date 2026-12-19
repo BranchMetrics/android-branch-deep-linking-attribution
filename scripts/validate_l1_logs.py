@@ -287,7 +287,14 @@ def validate_request(entry, idx, total):
 REQUEST_ID_FIELD = "branch_sdk_request_unique_id"
 
 
-def collapse_retries(entries):
+def _request_id(entry):
+    """The entry's request id, or None when it carries none."""
+    request = entry.get("request")
+    request_id = request.get(REQUEST_ID_FIELD) if isinstance(request, dict) else None
+    return request_id if isinstance(request_id, str) and request_id else None
+
+
+def collapse_retries(entries, earlier_ids=()):
     """Drop retry attempts so a capture holds one entry per logical request.
 
     The capture line is written in `BranchRemoteInterface.makeRestfulPost`
@@ -304,18 +311,62 @@ def collapse_retries(entries):
     unchanged, so a repeat of it is a retry.
 
     Entries without the field are kept: a request that predates EMT-4198's
-    stamping is not silently dropped."""
-    seen = set()
+    stamping is not silently dropped.
+
+    `earlier_ids` are the request ids of the capture a scenario set aside
+    before it cleared this one (preclear_request_ids). An attempt carrying one
+    of them is a retry of a request sent before the clear, so it is dropped as
+    well, however late it landed. Without them that attempt counts as a new
+    request (EMT-4355)."""
+    seen = set(earlier_ids)
     kept = []
     for entry in entries:
-        request = entry.get("request")
-        request_id = request.get(REQUEST_ID_FIELD) if isinstance(request, dict) else None
-        if isinstance(request_id, str) and request_id:
+        request_id = _request_id(entry)
+        if request_id is not None:
             if request_id in seen:
                 continue
             seen.add(request_id)
         kept.append(entry)
     return kept
+
+
+def preclear_request_ids(file_path):
+    """Return the request ids in a pre-clear capture, or None when the file is
+    missing. Only the ids are read: the contract judges the capture taken
+    after the clear, and this file only says which of its requests began
+    before the clear."""
+    entries = parse_branch_logs(file_path)
+    if entries is None:
+        return None
+    return {request_id for request_id in map(_request_id, entries) if request_id is not None}
+
+
+# The scenarios whose driver clears the capture while the app keeps running:
+# WireScenarioDriver.setCaptureAside moves it to branchlogs.preclear.txt once
+# the launch has settled. A launch request still retrying then lands after the
+# clear. If that is the launch's /v3/events/open, it was pending when the link
+# arrived, so the delivery's own open was suppressed, and the late attempt
+# lands after the delivery's /v3/deeplink: it satisfies the contract in place
+# of a request the scenario never sent. Collapsing against the pre-clear
+# capture (--preclear) catches that. The other mid-run clears in the run
+# scripts force-stop the app first, and BranchRequestQueue keeps no queue
+# across a process, so no attempt crosses them.
+#
+# Validated without --preclear, one of these warns and does not fail. The run
+# script does not pull branchlogs.preclear.txt yet, so failing would fail
+# these scenarios on every run; passing silently is how EMT-4355 went unseen.
+# Kept out of SCENARIO_CONTRACTS, like SCENARIO_LINK_MARKERS.
+MID_RUN_CLEAR_SCENARIOS = {"hot_https_foreground", "hot_uriScheme"}
+
+
+def mid_run_clear_warning(scenario):
+    """The warning for a mid-run clear scenario validated without its pre-clear capture."""
+    return (
+        f"WARNING: {scenario} clears its capture mid-run while the app runs, and no --preclear "
+        f"capture was given. A request sent before the clear and retried after it counts as this "
+        f"scenario's own, so a /v3/events/open the scenario never sent can satisfy its contract "
+        f"(EMT-4355)."
+    )
 
 
 # The l1_scenario each scenario's link carries, checked against the params the
@@ -595,10 +646,12 @@ def _requires_open_link(contract):
     return False
 
 
-def validate_entries(entries, contract=None, resolved=None, marker=None):
+def validate_entries(entries, contract=None, resolved=None, marker=None, preclear_ids=None):
     """Check every request's required fields, the capture against `contract`,
     and the `resolved` params and the opens' link_data against `marker`, each
-    when given. Returns aggregated errors."""
+    when given. `preclear_ids` are the request ids sent before the capture was
+    cleared mid-run; an attempt carrying one is not counted against the
+    contract. Returns aggregated errors."""
     errors = []
 
     if not entries:
@@ -607,18 +660,27 @@ def validate_entries(entries, contract=None, resolved=None, marker=None):
 
     print(f"Captured {len(entries)} Branch wire requests. Validating...")
 
+    preclear_ids = preclear_ids or set()
+    for entry in entries:
+        if _request_id(entry) in preclear_ids:
+            print(
+                f"Not counted: {entry['uri']} {_request_id(entry)} retries a request "
+                f"sent before the capture was cleared."
+            )
+    collapsed = collapse_retries(entries, preclear_ids)
+
     # No endpoint is mandatory. A correct beta capture contains no install at all: on
     # 6.0.0-beta.0 the first launch resolves through requestDeepLinkData and the open goes to
     # /v3/events/open, so requiring /v1/install failed every correct run. What each scenario must
     # emit belongs in a per-scenario contract, not in a global rule.
 
     if contract is not None:
-        errors.extend(assert_contract(collapse_retries(entries), contract))
+        errors.extend(assert_contract(collapsed, contract))
 
     if marker:
         errors.extend(assert_resolved(resolved or [], marker))
         if _requires_open_link(contract):
-            errors.extend(assert_open_link(collapse_retries(entries), marker))
+            errors.extend(assert_open_link(collapsed, marker))
 
     for i, entry in enumerate(entries, start=1):
         errors.extend(validate_request(entry, i, len(entries)))
@@ -645,6 +707,12 @@ def main():
         "--click-id", default=None,
         help="install-referrer scenarios: the link_click_id in the Play referrer the scenario set",
     )
+    parser.add_argument(
+        "--preclear", default=None,
+        help="the capture the scenario set aside before it cleared this one mid-run. A request "
+             "here that repeats one of its request ids is a retry from before the clear, and is "
+             "not counted against the contract.",
+    )
     args = parser.parse_args()
     log_file_path = args.log_file
 
@@ -670,13 +738,26 @@ def main():
         print(f"FAILED: {e}")
         sys.exit(1)
 
+    preclear_ids = set()
+    if args.preclear:
+        preclear_ids = preclear_request_ids(args.preclear)
+        if preclear_ids is None:
+            print("\n--- VALIDATION FAILED ---")
+            print(f"FAILED: Pre-clear capture not found at {args.preclear}")
+            sys.exit(1)
+
     marker = marker_for(args.scenario, args.run_id or None) if args.scenario else None
     resolved = parse_resolved_params(log_file_path)
-    errors = validate_entries(entries, contract, resolved, marker)
+    errors = validate_entries(entries, contract, resolved, marker, preclear_ids)
     if args.scenario in SCENARIO_REFERRER_LINKS:
         errors.extend(assert_referrer_scenario(
-            collapse_retries(entries), resolved, args.scenario, args.run_id or None, args.click_id or None
+            collapse_retries(entries, preclear_ids), resolved, args.scenario,
+            args.run_id or None, args.click_id or None
         ))
+
+    if args.scenario in MID_RUN_CLEAR_SCENARIOS and not args.preclear:
+        print()
+        print(mid_run_clear_warning(args.scenario))
 
     if errors:
         print("\n--- VALIDATION FAILED ---")
