@@ -24,7 +24,7 @@ Not loaded automatically. Open the one that matches the task.
 
 ## First hour
 
-Java 17 for Gradle, `compileSdk 34`, `minSdk 21` (the `:Branch-SDK-GPTDriver` module sets 24). Kotlin 1.6.21, coroutines 1.6.4. **Pin to 1.6.x APIs. Do not bump Kotlin, coroutines, or minSdk.**
+Java 17 for Gradle, `compileSdk 34`, `minSdk 21` (the `:Branch-SDK-WireTests` module sets 24). Kotlin 1.6.21, coroutines 1.6.4. **Pin to 1.6.x APIs. Do not bump Kotlin, coroutines, or minSdk.**
 
 ```bash
 cp local.properties.example local.properties   # then set sdk.dir, or export ANDROID_HOME

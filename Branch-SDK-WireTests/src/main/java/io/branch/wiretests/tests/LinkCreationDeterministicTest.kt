@@ -1,4 +1,4 @@
-package io.branch.gptdriver.tests
+package io.branch.wiretests.tests
 
 import android.widget.EditText
 import androidx.test.espresso.Espresso.onView
@@ -14,7 +14,7 @@ import androidx.test.filters.LargeTest
 import io.branch.branchandroidtestbed.MainActivity
 import io.branch.branchandroidtestbed.R
 import androidx.test.espresso.IdlingResource
-import io.branch.gptdriver.LinkGenerationIdlingResource
+import io.branch.wiretests.LinkGenerationIdlingResource
 import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Before

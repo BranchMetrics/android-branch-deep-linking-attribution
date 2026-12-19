@@ -1,4 +1,4 @@
-package io.branch.gptdriver
+package io.branch.wiretests
 
 import android.widget.EditText
 import androidx.test.espresso.IdlingResource

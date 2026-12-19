@@ -1,6 +1,6 @@
 include(":Branch-SDK")
 include(":Branch-SDK-TestBed")
-include(":Branch-SDK-GPTDriver")
+include(":Branch-SDK-WireTests")
 include(":Branch-SDK-TestPlayStore")
 
 pluginManagement {

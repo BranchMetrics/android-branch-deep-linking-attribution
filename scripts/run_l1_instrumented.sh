@@ -15,9 +15,9 @@
 set -euo pipefail
 
 TARGET_APK="Branch-SDK-TestBed/build/outputs/apk/debug/Branch-SDK-TestBed-debug.apk"
-TEST_APK="Branch-SDK-GPTDriver/build/outputs/apk/debug/Branch-SDK-GPTDriver-debug.apk"
+TEST_APK="Branch-SDK-WireTests/build/outputs/apk/debug/Branch-SDK-WireTests-debug.apk"
 TARGET_PKG="io.branch.branchandroidtestbed"
-TEST_PKG="io.branch.gptdriver"
+TEST_PKG="io.branch.wiretests"
 RUNNER="androidx.test.runner.AndroidJUnitRunner"
 # A caller that sets neither is unaffected: TEST_CLASS keeps its original
 # default, OUTPUT_LOG is defaulted below. TEST_CLASS selects the instrumented

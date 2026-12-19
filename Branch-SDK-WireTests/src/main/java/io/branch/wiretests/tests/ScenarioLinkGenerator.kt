@@ -1,4 +1,4 @@
-package io.branch.gptdriver.tests
+package io.branch.wiretests.tests
 
 import android.os.Bundle
 import androidx.test.ext.junit.rules.ActivityScenarioRule

@@ -7,7 +7,7 @@ android {
     val ANDROID_BUILD_SDK_VERSION_COMPILE: String by project
 
     compileSdk = ANDROID_BUILD_SDK_VERSION_COMPILE.toInt()
-    namespace = "io.branch.gptdriver"
+    namespace = "io.branch.wiretests"
 
     targetProjectPath = ":Branch-SDK-TestBed"
 
