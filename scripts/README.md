@@ -37,6 +37,9 @@ The suite is split by what it judges:
   its link.
 - `test_no_stickiness.py`: the no_stickiness contracts against their fixtures, and an old
   link coming back on the relaunch or after the return.
+- `test_retry_across_clear.py`: a launch request retried across a scenario's mid-run capture
+  clear, collapsed against the pre-clear capture's request ids, and the warning when that
+  capture is not given.
 
 `l1_fixtures.py` holds the fixture directory and the scenario-to-fixture map the other
 test files share.
@@ -71,6 +74,36 @@ nested placement does not break the gate.
 For every captured request: the full payload plus a per-field check table
 showing the actual value that went over the wire. Silent passes are not
 possible because every field's value is visible in the CI log.
+
+## Captures cleared mid-run
+
+The validator counts a request once, however many attempts it took, by its
+`branch_sdk_request_unique_id`. That only works while the first attempt is in
+the capture. `hot_https_foreground` and `hot_uriScheme` clear the capture once
+the launch has settled, with the app still running
+(`WireScenarioDriver.setCaptureAside` moves it to `branchlogs.preclear.txt`), so
+a launch request still retrying lands after the clear as if it were new. When
+that request is the launch's `/v3/events/open`, it can stand in for the
+delivery's own open, which the SDK suppressed because the launch's was still
+pending, and the scenario passes without sending its open (EMT-4355).
+
+`--preclear` names the capture set aside before the clear. Only its request ids
+are read; an attempt in the validated capture that repeats one is not counted:
+
+```bash
+adb shell "run-as io.branch.branchandroidtestbed cat files/branchlogs.preclear.txt" > wire-hot_uriScheme.preclear.txt
+python3 scripts/validate_l1_logs.py wire-hot_uriScheme.txt --scenario hot_uriScheme \
+  --preclear wire-hot_uriScheme.preclear.txt
+```
+
+A `--preclear` file that does not exist fails the run. Without `--preclear`,
+those two scenarios still pass or fail on their own capture, and print a
+warning that names this risk. They warn rather than fail because
+`run_l1_instrumented.sh` does not pull `branchlogs.preclear.txt` yet, so failing
+would fail them on every run. The other scenarios that clear the capture partway
+through (the cold scenarios and `late_duplicate_intent`) force-stop the app
+first, and the request queue does not outlive the process, so no attempt
+crosses their clear.
 
 ## Install-referrer scenarios
 
