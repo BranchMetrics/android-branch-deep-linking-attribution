@@ -39,10 +39,10 @@ OUTPUT_LOG="${OUTPUT_LOG:-}"
 TEST_METHODS="${TEST_METHODS:-}"
 
 # Both default off. CLEAR_LOG truncates the capture file, which the app only
-# ever appends to. WIPE_FIRST runs `pm clear`, since `adb install -r` keeps app
-# data; it also removes the capture file.
+# ever appends to. CLEAR_APP_DATA_BEFORE runs `pm clear`, since `adb install -r`
+# keeps app data; it also removes the capture file.
 CLEAR_LOG="${CLEAR_LOG:-0}"
-WIPE_FIRST="${WIPE_FIRST:-0}"
+CLEAR_APP_DATA_BEFORE="${CLEAR_APP_DATA_BEFORE:-0}"
 
 # COLD_SCENARIO delivers that scenario's link cold: ScenarioLinkGenerator runs
 # in its own invocation, then the link starts the stopped app from the host.
@@ -81,8 +81,8 @@ if [ -n "$L1_ATTRIBUTION_LEVEL" ] && [ "$COLD_WIPE" = "1" ]; then
   echo "L1_ATTRIBUTION_LEVEL needs the generation run's tokens; COLD_WIPE would erase them" >&2
   exit 1
 fi
-if [ -n "$L1_ATTRIBUTION_LEVEL" ] && [ -n "$COLD_SCENARIO" ] && [ "$WIPE_FIRST" != "1" ]; then
-  echo "L1_ATTRIBUTION_LEVEL needs WIPE_FIRST=1 so the level starts from a clean install" >&2
+if [ -n "$L1_ATTRIBUTION_LEVEL" ] && [ -n "$COLD_SCENARIO" ] && [ "$CLEAR_APP_DATA_BEFORE" != "1" ]; then
+  echo "L1_ATTRIBUTION_LEVEL needs CLEAR_APP_DATA_BEFORE=1 so the level starts from a clean install" >&2
   exit 1
 fi
 
@@ -109,8 +109,8 @@ adb install -r -t "$TARGET_APK"
 echo "Installing test APK: $TEST_APK"
 adb install -r -t "$TEST_APK"
 
-if [ "$WIPE_FIRST" = "1" ]; then
-  echo "Wiping app data so the SDK sees a first install"
+if [ "$CLEAR_APP_DATA_BEFORE" = "1" ]; then
+  echo "Clearing app data so the SDK sees a first install"
   adb shell pm clear "$TARGET_PKG"
 elif [ "$CLEAR_LOG" = "1" ]; then
   echo "Truncating the capture file"
