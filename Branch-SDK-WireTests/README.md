@@ -1,4 +1,4 @@
-# Branch-SDK-GPTDriver
+# Branch-SDK-WireTests
 
 Keyless L1 wire-validation driver module for the Branch Android SDK TestBed.
 
@@ -6,15 +6,13 @@ Keyless L1 wire-validation driver module for the Branch Android SDK TestBed.
 
 A `com.android.test` module that targets `:Branch-SDK-TestBed`. Its tests are plain instrumentation tests: each one launches the TestBed, exercises one flow, and leaves the SDK's wire log in the TestBed's `branchlogs.txt`. The L1 gate then judges that log. No API key and no external service are needed.
 
-The module and package names (`Branch-SDK-GPTDriver`, `io.branch.gptdriver`) are historical and will be renamed separately.
-
 ## Run it
 
 Needs a running device or emulator. This runs the `organic_open` scenario the way CI does:
 
 ```bash
 ./gradlew :Branch-SDK-TestBed:assembleDebug
-./gradlew :Branch-SDK-GPTDriver:assembleDebug
+./gradlew :Branch-SDK-WireTests:assembleDebug
 TEST_CLASS=N1OrganicOpenWireTest OUTPUT_LOG=wire-organic_open.txt CLEAR_LOG=1 WIPE_FIRST=1 ./scripts/run_l1_instrumented.sh
 python3 scripts/validate_l1_logs.py wire-organic_open.txt --scenario organic_open
 ```
@@ -24,11 +22,11 @@ python3 scripts/validate_l1_logs.py wire-organic_open.txt --scenario organic_ope
 ## Layout
 
 ```
-Branch-SDK-GPTDriver/
+Branch-SDK-WireTests/
 ├── build.gradle.kts
 └── src/main/
     ├── AndroidManifest.xml
-    └── java/io/branch/gptdriver/
+    └── java/io/branch/wiretests/
         ├── LinkFieldReader.kt                  reads the generated link from the TestBed
         ├── LinkGenerationIdlingResource.kt     waits for the TestBed's link field
         └── tests/

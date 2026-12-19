@@ -1,4 +1,4 @@
-package io.branch.gptdriver.tests
+package io.branch.wiretests.tests
 
 import org.junit.After
 import org.junit.Test

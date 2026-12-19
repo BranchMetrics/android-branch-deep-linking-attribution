@@ -9,7 +9,7 @@ on:
     paths:
       - "Branch-SDK/src/main/**"
       - "Branch-SDK-TestBed/**"
-      - "Branch-SDK-GPTDriver/**"
+      - "Branch-SDK-WireTests/**"
       # scripts/** rather than naming each file: a named list goes stale silently the next time a
       # file moves or a new one is added under scripts/, the same trap the unit-test invocation
       # below had. Over-triggering on an unrelated scripts/ edit costs one CI run; under-triggering
@@ -24,7 +24,7 @@ on:
     paths:
       - "Branch-SDK/src/main/**"
       - "Branch-SDK-TestBed/**"
-      - "Branch-SDK-GPTDriver/**"
+      - "Branch-SDK-WireTests/**"
       # scripts/** rather than naming each file: a named list goes stale silently the next time a
       # file moves or a new one is added under scripts/, the same trap the unit-test invocation
       # below had. Over-triggering on an unrelated scripts/ edit costs one CI run; under-triggering
@@ -71,11 +71,11 @@ jobs:
       # runner uninstalls the target package once the run finishes. The post-test
       # `adb shell run-as io.branch.branchandroidtestbed cat ...` then fails with
       # `unknown package` and no capture is produced for L1 validation.
-      - name: Build TestBed + GPTDriver APKs
+      - name: Build TestBed + wire test APKs
         run: |
           ./gradlew \
             :Branch-SDK-TestBed:assembleDebug \
-            :Branch-SDK-GPTDriver:assembleDebug \
+            :Branch-SDK-WireTests:assembleDebug \
             -Dorg.gradle.jvmargs="-Xmx8192M -Dkotlin.daemon.jvm.options\\=\"-Xmx8192M\""
 
       # Each scenario gets its own capture file, because CustomBranchApp appends

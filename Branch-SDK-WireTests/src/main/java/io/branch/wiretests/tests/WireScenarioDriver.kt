@@ -1,4 +1,4 @@
-package io.branch.gptdriver.tests
+package io.branch.wiretests.tests
 
 import android.app.Activity
 import android.app.ActivityManager
@@ -15,7 +15,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import io.branch.branchandroidtestbed.MainActivity
 import io.branch.branchandroidtestbed.R
-import io.branch.gptdriver.LinkFieldReader
+import io.branch.wiretests.LinkFieldReader
 import io.branch.indexing.BranchUniversalObject
 import io.branch.referral.Branch
 import io.branch.referral.BranchError

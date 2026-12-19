@@ -1,4 +1,4 @@
-package io.branch.gptdriver.tests
+package io.branch.wiretests.tests
 
 import androidx.test.platform.app.InstrumentationRegistry
 import io.branch.referral.Branch
